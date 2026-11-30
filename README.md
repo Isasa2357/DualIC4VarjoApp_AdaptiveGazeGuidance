@@ -11,7 +11,7 @@ IC4Extで2台のIC4カメラをD3D12テクスチャとして取得し、同期�
 - IC4Ext: v2 shared ReadOnly pipeline、commit `abb4488eeb63a06464a5859e1d488092f7e71789`
 - VarjoXR: commit `3d28a950b54edeafa3e7b595b78cc3b47cdc2ef5`
 - VarjoToolkit: commit `8512ba418dc0e63c67b6e0518ef84dc2b53fb39d`
-- D3D12Helper: `v1.13.0`
+- D3D12Helper: `v1.13.1`
 - OpenCV: vcpkg `x64-windows`
 
 ## IC4Ext v2の共有フレーム構成
