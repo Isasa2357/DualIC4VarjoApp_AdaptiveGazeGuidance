@@ -75,15 +75,15 @@ float3 D3D12YuvCodeToSample(float3 codeValue, uint format)
         D3D12YuvCodeToSample(codeValue.z, format));
 }
 
-float3 D3D12YuvToRgbSignal(float y, float u, float v, uint matrix)
+float3 D3D12YuvToRgbSignal(float y, float u, float v, uint colorMatrix)
 {
-    if (matrix == PROCESSING_MATRIX_BT601) {
+    if (colorMatrix == PROCESSING_MATRIX_BT601) {
         return float3(
             y + 1.402000f * v,
             y - 0.344136f * u - 0.714136f * v,
             y + 1.772000f * u);
     }
-    if (matrix == PROCESSING_MATRIX_BT2020) {
+    if (colorMatrix == PROCESSING_MATRIX_BT2020) {
         return float3(
             y + 1.474600f * v,
             y - 0.164553f * u - 0.571353f * v,
@@ -98,18 +98,18 @@ float3 D3D12YuvToRgbSignal(float y, float u, float v, uint matrix)
         y + 1.855600f * u);
 }
 
-float3 D3D12RgbToYuvSignal(float3 rgb, uint matrix)
+float3 D3D12RgbToYuvSignal(float3 rgb, uint colorMatrix)
 {
     rgb = saturate(rgb);
 
     float y;
     float u;
     float v;
-    if (matrix == PROCESSING_MATRIX_BT601) {
+    if (colorMatrix == PROCESSING_MATRIX_BT601) {
         y = dot(rgb, float3(0.299000f, 0.587000f, 0.114000f));
         u = (rgb.b - y) / 1.772000f;
         v = (rgb.r - y) / 1.402000f;
-    } else if (matrix == PROCESSING_MATRIX_BT2020) {
+    } else if (colorMatrix == PROCESSING_MATRIX_BT2020) {
         y = dot(rgb, float3(0.262700f, 0.678000f, 0.059300f));
         u = (rgb.b - y) / 1.881400f;
         v = (rgb.r - y) / 1.474600f;
@@ -121,7 +121,7 @@ float3 D3D12RgbToYuvSignal(float3 rgb, uint matrix)
     return float3(y, u, v);
 }
 
-float3 D3D12DecodeYuvCode(float3 yuvCode, uint format, uint range, uint matrix)
+float3 D3D12DecodeYuvCode(float3 yuvCode, uint format, uint range, uint colorMatrix)
 {
     const float scale = D3D12YuvEightBitScale(format);
     const float maxCode = D3D12YuvCodeMaximum(format);
@@ -139,7 +139,7 @@ float3 D3D12DecodeYuvCode(float3 yuvCode, uint format, uint range, uint matrix)
         v = (yuvCode.z - D3D12YuvChromaCenterCode(format)) / maxCode;
     }
 
-    return saturate(D3D12YuvToRgbSignal(y, u, v, matrix));
+    return saturate(D3D12YuvToRgbSignal(y, u, v, colorMatrix));
 }
 
 float3 D3D12DecodeYuvSample(
@@ -147,17 +147,17 @@ float3 D3D12DecodeYuvSample(
     float2 uvSample,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
     const float3 code = float3(
         D3D12YuvSampleToCode(ySample, format),
         D3D12YuvSampleToCode(uvSample, format));
-    return D3D12DecodeYuvCode(code, format, range, matrix);
+    return D3D12DecodeYuvCode(code, format, range, colorMatrix);
 }
 
-float3 D3D12EncodeRgbToYuvCode(float3 rgb, uint format, uint range, uint matrix)
+float3 D3D12EncodeRgbToYuvCode(float3 rgb, uint format, uint range, uint colorMatrix)
 {
-    const float3 signal = D3D12RgbToYuvSignal(rgb, matrix);
+    const float3 signal = D3D12RgbToYuvSignal(rgb, colorMatrix);
     const float scale = D3D12YuvEightBitScale(format);
     const float maxCode = D3D12YuvCodeMaximum(format);
 
@@ -178,10 +178,10 @@ float3 D3D12EncodeRgbToYuvCode(float3 rgb, uint format, uint range, uint matrix)
     return floor(code + 0.5f);
 }
 
-float3 D3D12EncodeRgbToYuvSample(float3 rgb, uint format, uint range, uint matrix)
+float3 D3D12EncodeRgbToYuvSample(float3 rgb, uint format, uint range, uint colorMatrix)
 {
     return D3D12YuvCodeToSample(
-        D3D12EncodeRgbToYuvCode(rgb, format, range, matrix),
+        D3D12EncodeRgbToYuvCode(rgb, format, range, colorMatrix),
         format);
 }
 
@@ -191,11 +191,11 @@ float3 D3D12LoadYuv420Rgb(
     uint2 absoluteLumaPixel,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
     const float y = yPlane.Load(LoadCoord(absoluteLumaPixel));
     const float2 uv = uvPlane.Load(LoadCoord(absoluteLumaPixel / 2u));
-    return D3D12DecodeYuvSample(y, uv, format, range, matrix);
+    return D3D12DecodeYuvSample(y, uv, format, range, colorMatrix);
 }
 
 float2 D3D12ResizeSourcePosition(uint2 destinationLocalPixel, float2 scale)
@@ -217,7 +217,7 @@ float3 D3D12SampleYuv420RgbPoint(
     float2 scale,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
     const float2 sourcePosition = D3D12ResizeSourcePosition(destinationLocalPixel, scale);
     const int2 localPixel = D3D12ClampPixel(int2(round(sourcePosition)), sourceSize);
@@ -227,7 +227,7 @@ float3 D3D12SampleYuv420RgbPoint(
         sourceOrigin + uint2(localPixel),
         format,
         range,
-        matrix);
+        colorMatrix);
 }
 
 float3 D3D12SampleYuv420RgbLinear(
@@ -239,7 +239,7 @@ float3 D3D12SampleYuv420RgbLinear(
     float2 scale,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
     const float2 sourcePosition = D3D12ResizeSourcePosition(destinationLocalPixel, scale);
     const float2 basePosition = floor(sourcePosition);
@@ -249,13 +249,13 @@ float3 D3D12SampleYuv420RgbLinear(
     const int2 p11 = D3D12ClampPixel(int2(basePosition) + int2(1, 1), sourceSize);
 
     const float3 c00 = D3D12LoadYuv420Rgb(
-        yPlane, uvPlane, sourceOrigin + uint2(p00.x, p00.y), format, range, matrix);
+        yPlane, uvPlane, sourceOrigin + uint2(p00.x, p00.y), format, range, colorMatrix);
     const float3 c10 = D3D12LoadYuv420Rgb(
-        yPlane, uvPlane, sourceOrigin + uint2(p11.x, p00.y), format, range, matrix);
+        yPlane, uvPlane, sourceOrigin + uint2(p11.x, p00.y), format, range, colorMatrix);
     const float3 c01 = D3D12LoadYuv420Rgb(
-        yPlane, uvPlane, sourceOrigin + uint2(p00.x, p11.y), format, range, matrix);
+        yPlane, uvPlane, sourceOrigin + uint2(p00.x, p11.y), format, range, colorMatrix);
     const float3 c11 = D3D12LoadYuv420Rgb(
-        yPlane, uvPlane, sourceOrigin + uint2(p11.x, p11.y), format, range, matrix);
+        yPlane, uvPlane, sourceOrigin + uint2(p11.x, p11.y), format, range, colorMatrix);
 
     return lerp(lerp(c00, c10, fraction.x), lerp(c01, c11, fraction.x), fraction.y);
 }
@@ -310,9 +310,9 @@ void D3D12StoreYuv420Luma(
     float3 rgb,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
-    const float3 yuvSample = D3D12EncodeRgbToYuvSample(rgb, format, range, matrix);
+    const float3 yuvSample = D3D12EncodeRgbToYuvSample(rgb, format, range, colorMatrix);
     yPlane[absolutePixel] = yuvSample.x;
 }
 
@@ -322,9 +322,9 @@ void D3D12StoreYuv420Chroma(
     float3 averageRgb,
     uint format,
     uint range,
-    uint matrix)
+    uint colorMatrix)
 {
-    const float3 yuvSample = D3D12EncodeRgbToYuvSample(averageRgb, format, range, matrix);
+    const float3 yuvSample = D3D12EncodeRgbToYuvSample(averageRgb, format, range, colorMatrix);
     uvPlane[absoluteChromaPixel] = yuvSample.yz;
 }
 

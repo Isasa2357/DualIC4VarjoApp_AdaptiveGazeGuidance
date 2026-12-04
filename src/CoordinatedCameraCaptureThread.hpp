@@ -272,6 +272,24 @@ public:
         return lastError_;
     }
 
+    void printStartupStats(const char* side) const
+    {
+        if (!thread_) return;
+        const auto capture = thread_->captureStats();
+        const auto worker = thread_->stats();
+        const auto error = thread_->lastError();
+        std::cerr << "[IC4][FIRST_PAIR] " << side << " serial=" << selector_.serial
+                  << " receivedBuffers=" << capture.receivedBuffers
+                  << " readFrames=" << worker.readFrames
+                  << " readTimeouts=" << worker.readTimeouts
+                  << " readErrors=" << worker.readErrors
+                  << " conversionFailures=" << capture.conversionFailures
+                  << " pushedFrames=" << worker.pushedFrames
+                  << " pushFailures=" << worker.pushFailures;
+        if (error) std::cerr << " lastError=" << error.where << ": " << error.message;
+        std::cerr << '\n';
+    }
+
     bool applyIC4StateJson(
         const std::filesystem::path& jsonPath,
         std::size_t deviceIndex = 0,

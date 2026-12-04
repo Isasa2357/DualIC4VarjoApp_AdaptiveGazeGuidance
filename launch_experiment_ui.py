@@ -94,10 +94,10 @@ class LauncherApp(tk.Tk):
         self.resizable(False, False)
 
         self.dir_var = tk.StringVar(value="logs")
-        self.project_var = tk.StringVar(value="checkerboard_calibration_test")
+        self.project_var = tk.StringVar(value="default")
         self.name_var = tk.StringVar(value="DEFAULT")
-        self.left_serial_var = tk.StringVar()
-        self.right_serial_var = tk.StringVar()
+        self.left_serial_var = tk.StringVar(value=51520169)
+        self.right_serial_var = tk.StringVar(value=25621771)
         self.condition_var = tk.StringVar(value="none")
         self.last_process: subprocess.Popen[bytes] | None = None
 

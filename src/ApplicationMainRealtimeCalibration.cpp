@@ -346,6 +346,9 @@ int main(int argc, char** argv)
         auto initialSet = varjoOutput->waitPopLatestFor(
             std::chrono::milliseconds(config.initialFrameTimeoutMs));
         if (!initialSet) {
+            leftCamera.printStartupStats("left");
+            rightCamera.printStartupStats("right");
+            PrintOneSyncStats("varjo", varjoSync, *varjoOutput);
             throw std::runtime_error(
                 "timed out waiting for initial Varjo synchronized pair");
         }
