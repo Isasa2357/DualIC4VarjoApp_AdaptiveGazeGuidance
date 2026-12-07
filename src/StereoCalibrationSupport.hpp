@@ -131,6 +131,7 @@ void UpdatePlanePostProcessReveal(
 
 // Advance the inward rings once per submitted frame on the render thread.
 struct BlurWaveAnimation {
+    double cycleSeconds = 0.0;
     VarjoXR::EyeArray<double> phaseRadians{};
     VarjoXR::EyeArray<bool> active{};
 };

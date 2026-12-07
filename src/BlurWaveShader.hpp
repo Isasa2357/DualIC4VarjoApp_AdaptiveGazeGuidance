@@ -53,8 +53,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
     float farRadius = length(farthest);
     float band = 0.05f * dstWidth;
     float3 radius = rings.xyz;
-    float2 gazeDelta = (frameParams.xy * float2(last) - center) / roiPixels.zw;
-    bool waveTile = rings.w > 0.0f && dot(gazeDelta, gazeDelta) > 1.0f &&
+    bool waveTile = rings.w > 0.0f &&
         any(max(nearest - radius, radius - farRadius) <= band);
     int halo = waveTile ? int(rings.w) : BASE_RADIUS;
     int extent = TILE + 2 * halo;
