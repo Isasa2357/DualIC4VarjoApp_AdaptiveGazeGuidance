@@ -9,7 +9,7 @@ IC4Extで2台のIC4カメラをD3D12テクスチャとして取得し、同期�
 ## 依存バージョン
 
 - IC4Ext: v2 shared ReadOnly pipeline、commit `abb4488eeb63a06464a5859e1d488092f7e71789`
-- VarjoXR: commit `3d28a950b54edeafa3e7b595b78cc3b47cdc2ef5`
+- VarjoXR: commit `d8ee031f7ecfea9d92c2b00d8e4b9d47880db5e4`
 - VarjoToolkit: commit `8512ba418dc0e63c67b6e0518ef84dc2b53fb39d`
 - D3D12Helper: `v1.13.1`
 - OpenCV: vcpkg `x64-windows`
@@ -171,6 +171,37 @@ out\build\default\Release\DualIC4VarjoApp.exe ^
 | Shift + ← / → | Plane幅を0.01 m変更 |
 | Esc / Ctrl+C | 終了 |
 
+
+## HMDのフィルタ描画
+
+カメラ映像の位置補正とフィルタを、眼ごとに1回の Compute Shader で実行します。
+同じ眼の Context と Focus は処理結果を共有します。Plane の Pixel Shader は
+各 View で処理済み画像をサンプリングし、表示色と透明度を反映します。
+
+| 左右のカメラ映像の状態 | 4 View での1フレーム当たりの Dispatch 数 |
+|---|---:|
+| 補正あり（Apply の状態を問わず） | 2 |
+| 補正なし、両眼フィルタ | 2 |
+| 補正なし、片眼フィルタ | 1 |
+| 補正なし、効果なし | 0 |
+
+片眼フィルタでも、補正を有効にした場合は反対眼の位置補正を維持します。
+ROI とブラー半径は補正後の画像を基準に計算します。以前は投影時に補間した画素に
+フィルタをかけていたため、特に ROI の境界や拡大時に見え方がわずかに変わる可能性があります。
+PC プレビュー、録画、VST の処理は上記の回数に含みません。
+
+通常の CMake 構成は上記の VarjoXR コミットを取得します。
+`FETCHCONTENT_SOURCE_DIR_VARJOXR` でローカルのソースを指定している場合は、
+そのチェックアウトにも `d8ee031` の変更が必要です。
+
+構成済みのビルドディレクトリで次のテストを実行できます。カメラや HMD は不要です。
+左右別の設定、補正、Apply、Reveal、波形の定数を検証し、Windows では
+`D3DCompile` で Compute Shader をコンパイルします。
+
+```bat
+cmake --build out\build\default --config Release --target FilterRenderingTest
+out\build\default\Release\FilterRenderingTest.exe
+```
 
 ## 視線連動のブラー波
 

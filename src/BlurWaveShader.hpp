@@ -9,7 +9,9 @@ static const int TILE = 8;
 static const int BASE_RADIUS = 9;
 static const int MAX_RADIUS = 39; // ceil(3 * 13 px)
 static const int MAX_EXTENT = TILE + 2 * MAX_RADIUS;
-groupshared float3 sourceRows[TILE][MAX_EXTENT];
+// Wave and ordinary blur are mutually exclusive. Reuse these 688 entries
+// for either eight Gaussian source rows or a packed 26 x 26 blur tile.
+groupshared float4 tileSamples[TILE * MAX_EXTENT];
 groupshared float3 baseRows[TILE + 2 * BASE_RADIUS][TILE];
 groupshared float3 waveRows[MAX_EXTENT][TILE];
 
@@ -29,12 +31,9 @@ float RingDistance(float r)
     return min(abs(r - rings.x), min(abs(r - rings.y), abs(r - rings.z)));
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
+void ApplyBlurWave(int2 tileMin, int2 lane, int2 last)
 {
-    int2 tileMin = int2(group.xy) * TILE;
-    int2 p = tileMin + int2(lane.xy);
-    int2 last = int2(dstWidth, dstHeight) - 1;
+    int2 p = tileMin + lane;
     if (blend.x <= 0.0f) {
         if (all(p <= last)) xrOutput[p] = SampleRemappedOutputPixel(float2(p));
         return;
@@ -59,6 +58,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
     int extent = TILE + 2 * halo;
     int x = int(lane.x);
     int y = int(lane.y);
+    int rowStart = y * MAX_EXTENT;
 
     // Stage eight rectified rows at a time, clamping in the rectified image
     // before applying the inverse homography (the Viewer's border convention).
@@ -66,20 +66,20 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID)
         int row = block + y;
         [loop] for (int col = x; col < extent; col += TILE) {
             int2 q = clamp(tileMin + int2(col - halo, row - halo), int2(0,0), last);
-            sourceRows[y][col] = SampleRemappedOutputPixel(float2(q)).rgb;
+            tileSamples[rowStart + col] = SampleRemappedOutputPixel(float2(q));
         }
         GroupMemoryBarrierWithGroupSync();
         int baseRow = row - (halo - BASE_RADIUS);
         if (baseRow >= 0 && baseRow < TILE + 2 * BASE_RADIUS) {
-            float3 sum = sourceRows[y][x + halo] * baseWeights[0];
+            float3 sum = tileSamples[rowStart + x + halo].rgb * baseWeights[0];
             [unroll] for (int i = 1; i <= BASE_RADIUS; ++i)
-                sum += (sourceRows[y][x + halo - i] + sourceRows[y][x + halo + i]) * baseWeights[i];
+                sum += (tileSamples[rowStart + x + halo - i].rgb + tileSamples[rowStart + x + halo + i].rgb) * baseWeights[i];
             baseRows[baseRow][x] = sum;
         }
         if (waveTile && row < extent) {
-            float3 sum = sourceRows[y][x + halo] * WaveWeight(0);
+            float3 sum = tileSamples[rowStart + x + halo].rgb * WaveWeight(0);
             [loop] for (int i = 1; i <= halo; ++i)
-                sum += (sourceRows[y][x + halo - i] + sourceRows[y][x + halo + i]) * WaveWeight(i);
+                sum += (tileSamples[rowStart + x + halo - i].rgb + tileSamples[rowStart + x + halo + i].rgb) * WaveWeight(i);
             waveRows[row][x] = sum;
         }
         GroupMemoryBarrierWithGroupSync();

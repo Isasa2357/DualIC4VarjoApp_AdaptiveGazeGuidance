@@ -1,4 +1,5 @@
 #include "StereoCalibrationSupport.hpp"
+#include "StereoFilterShader.hpp"
 #include "BlurWaveShader.hpp"
 
 #include <nlohmann/json.hpp>
@@ -7,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <sstream>
@@ -117,7 +119,7 @@ void ValidateDocument(const StereoCalibrationDocument& document)
     }
 }
 
-// Matches the trailing fields of the rectification shader cbuffer.
+// b0 is shared by all modes to keep the pipeline stable during Apply and reveal.
 struct alignas(16) BlurWaveConstants {
     std::array<float, 4> roiPixels{}; // center X/Y, ellipse radii X/Y
     std::array<float, 4> rings{};     // three radii in pixels, Gaussian kernel radius
@@ -132,8 +134,23 @@ struct alignas(16) RectificationConstants {
     std::array<float, 4> borderRgba{};
 };
 
-static_assert(sizeof(RectificationConstants) == 64,
-              "Unexpected rectification constant layout");
+struct alignas(16) FilterConstants {
+    std::array<float, 4> roi{};    // normalized center, short-axis radii
+    std::array<float, 4> effect{}; // brightness, softness, radius in pixels, strength
+    std::uint32_t mode = 0;
+    std::uint32_t rawInput = 0;
+    std::array<std::uint32_t, 2> reserved{};
+};
+
+struct alignas(16) ProcessingConstants {
+    RectificationConstants rectification;
+    BlurWaveConstants wave;
+    FilterConstants filter;
+};
+
+static_assert(offsetof(ProcessingConstants, wave) == 64);
+static_assert(offsetof(ProcessingConstants, filter) == 272);
+static_assert(sizeof(ProcessingConstants) == 320);
 
 float CheckedFloat(double value)
 {
@@ -225,6 +242,11 @@ cbuffer RectificationConstants : register(b0)
     float4 rings;
     float4 blend;
     float4 waveWeights[10];
+    float4 filterRoi;
+    float4 effect;
+    uint filterMode;
+    uint rawInput;
+    uint2 reserved;
 };
 
 cbuffer XRTextureProcessingFrameConstants : register(b1)
@@ -259,6 +281,8 @@ float4 SampleLinear(float2 sourcePixel)
 
 float4 SampleRemappedOutputPixel(float2 destinationPixel)
 {
+    // All callers supply in-bounds integer output pixels.
+    if (rawInput != 0) return xrInput.Load(int3(int2(destinationPixel), 0));
     const float3 destination = float3(destinationPixel, 1.0f);
     const float3 sourceH = float3(
         dot(inverseRow0.xyz, destination),
@@ -279,75 +303,18 @@ float4 SampleRemappedOutputPixel(float2 destinationPixel)
     return SampleLinear(sourcePixel);
 }
 
-)hlsl") + kBlurWaveComputeHlsl;
+)hlsl") + kBlurWaveComputeHlsl + kStereoFilterComputeHlsl;
     return shader;
 }
 
-const char* PlanePostProcessPixelShaderHlsl() noexcept
-{
-    return R"hlsl(
-float OutsideMaskForUv(float2 uv, float2 textureSize, bool protectInterior)
-{
-    const float shortAxis = max(1.0f, min(textureSize.x, textureSize.y));
-    const float2 center01 = params0.xy;
-    const float2 radii = max(params0.zw, float2(1.0e-5f, 1.0e-5f));
-    const float2 deltaShortAxis = (uv - center01) * textureSize / shortAxis;
-    const float ellipseDistance = length(deltaShortAxis / radii);
-    const float maxRadius = max(max(radii.x, radii.y), 1.0e-5f);
-    const float softness = max(1.0e-5f, params1.y / maxRadius);
-    return smoothstep(protectInterior ? 1.0f : 1.0f - softness, 1.0f + softness, ellipseDistance);
-}
-
-float4 Blur9Rectified(float2 uv, float2 textureSize)
-{
-    const float r = max(params1.z, 1.0f);
-    const float2 texel = 1.0f / max(textureSize, float2(1.0f, 1.0f));
-    const float2 d = texel * r;
-
-    float4 sum = 0.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2(-1.0f, -1.0f))) * 1.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2( 0.0f, -1.0f))) * 2.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2( 1.0f, -1.0f))) * 1.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2(-1.0f,  0.0f))) * 2.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv)) * 4.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2( 1.0f,  0.0f))) * 2.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2(-1.0f,  1.0f))) * 1.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2( 0.0f,  1.0f))) * 2.0f;
-    sum += xrTexture.Sample(xrSampler, saturate(uv + d * float2( 1.0f,  1.0f))) * 1.0f;
-    return sum / 16.0f;
-}
-
+// Keep an explicit video Plane shader for observers that check for one.
+// All spatial effects are already present in the compute output.
+constexpr char kDisplayPixelShader[] = R"hlsl(
 float4 main(float2 uv : TEXCOORD0) : SV_TARGET
 {
-    uint width = 1;
-    uint height = 1;
-    xrTexture.GetDimensions(width, height);
-    const float2 textureSize = max(float2((float)width, (float)height), float2(1.0f, 1.0f));
-
-    float4 color = xrTexture.Sample(xrSampler, uv);
-    const float encodedMode = params1.w;
-    const int mode = (int)floor(encodedMode + 1.0e-4f);
-    if (mode <= 0 || mode == 3) { // BlurWave is composited in rectified pixel coordinates.
-        return color * tint;
-    }
-
-    const float outsideMask = OutsideMaskForUv(uv, textureSize, mode == 4);
-    if (mode == 1) {
-        const float outsideBrightness = saturate(params1.x);
-        color.rgb *= lerp(1.0f, outsideBrightness, outsideMask);
-    } else if (mode == 2 || mode == 4) {
-        const float blurStrength = saturate((encodedMode - floor(encodedMode)) * 10.0f);
-        const float blurAmount = outsideMask * blurStrength;
-        if (blurAmount > 1.0e-5f) {
-            const float4 blurred = Blur9Rectified(uv, textureSize);
-            color = lerp(color, blurred, blurAmount);
-        }
-    }
-
-    return color * tint;
+    return xrTexture.Sample(xrSampler, uv) * tint;
 }
 )hlsl";
-}
 
 VarjoXR::TextureProcessingDesc MakeProcessing(
     const CalibrationHomography& inverse,
@@ -363,14 +330,13 @@ VarjoXR::TextureProcessingDesc MakeProcessing(
     result.sourceName = "DualIC4Varjo_StereoRectificationPass.hlsl";
     result.outputSize = {outputSize.width, outputSize.height};
     result.userConstants.registerIndex = 0;
-    struct alignas(16) ProcessingConstants {
-        RectificationConstants rectification;
-        BlurWaveConstants wave;
-    };
-    static_assert(offsetof(ProcessingConstants, wave) == 64 && sizeof(ProcessingConstants) == 272);
-    result.userConstants.set(ProcessingConstants{MakeConstants(inverse, borderRgba), {}});
+    result.userConstants.set(ProcessingConstants{MakeConstants(inverse, borderRgba), {}, {}});
     result.frameConstants.enabled = true;
     result.frameConstants.registerIndex = 1;
+#if defined(_DEBUG)
+    std::fprintf(stderr, "[POSTPROCESS] Configured per-eye compute pass (%s, b0=%zu bytes)\n",
+                 outputSize.valid() ? "rectified" : "raw", sizeof(ProcessingConstants));
+#endif
     return result;
 }
 
@@ -386,12 +352,7 @@ void ApplyMaterialPostProcessParams(
         mode > 0.0f ? mode + std::clamp(settings.blurStrength01, 0.0f, 1.0f) * 0.1f : 0.0f;
 
     auto& material = plane.material(eye);
-    if ((settings.mode == StereoPostProcessMode::OutsideBlur ||
-         (settings.mode == StereoPostProcessMode::Darken && settings.isMonocular())) &&
-        material.planePixelShaderHlsl.empty()) {
-        // Raw camera display has no calibration pass to install the Plane shader.
-        plane.setPixelShaderHLSL(eye, PlanePostProcessPixelShaderHlsl());
-    }
+    // Preserve the material parameters used by the UI and per-eye observers.
     material.params0 = {
         settings.centerX01,
         settings.centerY01,
@@ -404,6 +365,28 @@ void ApplyMaterialPostProcessParams(
         settings.blurRadiusPixels,
         encodedModeAndBlurStrength,
     };
+
+    auto& processing = material.processing;
+    if (processing.hlsl.empty()) {
+        if (mode == 0.0f) return;
+        // VarjoXR resolves a zero output size against the current source texture.
+        processing = MakeProcessing(CalibrationHomography{}, {0.f, 0.f, 0.f, 1.f}, {});
+        if (material.planePixelShaderHlsl.empty()) plane.setPixelShaderHLSL(eye, kDisplayPixelShader);
+    }
+    auto& data = processing.userConstants.data;
+    if (data.size() != sizeof(ProcessingConstants)) {
+        throw std::logic_error("Unexpected stereo processing constant buffer");
+    }
+    const bool raw = processing.outputSize == glm::uvec2(0);
+    // Keep calibration active with Apply off. A raw eye can bypass compute entirely.
+    processing.enabled = !raw || mode != 0.0f;
+    FilterConstants filter{};
+    filter.roi = {material.params0.x, material.params0.y, material.params0.z, material.params0.w};
+    filter.effect = {settings.outsideBrightness, settings.edgeSoftnessShortAxis01,
+                     settings.blurRadiusPixels, settings.blurStrength01};
+    filter.mode = static_cast<std::uint32_t>(settings.mode);
+    filter.rawInput = raw ? 1u : 0u;
+    std::memcpy(data.data() + offsetof(ProcessingConstants, filter), &filter, sizeof(filter));
 }
 
 bool UsesBlurWave(const VarjoXR::XRMaterial& material) noexcept
@@ -416,7 +399,9 @@ BlurWaveConstants MakeBlurWaveConstants(
     double elapsedSeconds, double sigma, double& phase)
 {
     BlurWaveConstants wave{};
-    const glm::vec2 size(material.processing.outputSize);
+    const glm::vec2 size = material.processing.outputSize == glm::uvec2(0)
+        ? glm::vec2(material.texture->width(), material.texture->height())
+        : glm::vec2(material.processing.outputSize);
     const glm::vec2 last = size - 1.f;
     const glm::vec2 center = glm::vec2(material.params0) * last;
     const glm::vec2 radii = glm::max(glm::vec2(1.f),
@@ -574,7 +559,7 @@ void ApplyCalibrationToPlane(
             selected.rightInverse,
             document.borderRgba,
             document.rectifiedOutputSize));
-    plane.setPixelShaderHLSL(PlanePostProcessPixelShaderHlsl());
+    plane.setPixelShaderHLSL(kDisplayPixelShader);
     UpdatePlanePostProcessState(plane, postProcessSettings, 0.0f);
 }
 
@@ -646,20 +631,16 @@ void UpdateBlurWaveFrame(
         const bool selected = UsesBlurWave(material);
         const auto index = VarjoXR::EyeIndex(eye);
         if (!selected && !animation.active[index]) continue;
-        if (selected && !processing.enabled && material.texture) {
-            // Without --calib the displayed camera image already uses Plane UVs.
-            processing = MakeProcessing(CalibrationHomography{}, {0.f, 0.f, 0.f, 1.f},
-                                        {material.texture->width(), material.texture->height()});
-        }
         auto& data = processing.userConstants.data;
         auto& phase = animation.phaseRadians[index];
-        if (!processing.enabled ||
-            data.size() != sizeof(RectificationConstants) + sizeof(BlurWaveConstants)) {
+        if (data.size() != sizeof(ProcessingConstants) ||
+            (selected && (!processing.enabled ||
+                (processing.outputSize == glm::uvec2(0) && !material.texture)))) {
             phase = 0.0;
             animation.active[index] = false;
             continue;
         }
-        auto* destination = data.data() + sizeof(RectificationConstants);
+        auto* destination = data.data() + offsetof(ProcessingConstants, wave);
         if (!selected) {
             const BlurWaveConstants disabled{};
             std::memcpy(destination, &disabled, sizeof(disabled));
