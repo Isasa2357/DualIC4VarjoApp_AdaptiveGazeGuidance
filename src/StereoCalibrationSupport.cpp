@@ -205,6 +205,9 @@ StereoPostProcessSettings SanitizePostProcessSettings(
     settings.blurStrength01 = std::clamp(
         FiniteOr(settings.blurStrength01, 1.0f), 0.0f, 1.0f);
 
+    settings.waveMaxSigmaPercent = std::clamp(
+        FiniteOr(settings.waveMaxSigmaPercent, kDefaultWaveMaxSigmaPercent), 1.0f, 150.0f);
+
     if (settings.radiusShortAxis01 >
         std::max(settings.radiusXShortAxis01, settings.radiusYShortAxis01)) {
         settings.radiusXShortAxis01 = settings.radiusShortAxis01;
@@ -360,10 +363,15 @@ void ApplyMaterialPostProcessParams(
         settings.radiusXShortAxis01,
         settings.radiusYShortAxis01,
     };
+    // Blur-wave has no ordinary blur radius. Use that material slot for its
+    // distance setting (zero selects the original farthest-corner curve).
+    const float radiusParam = settings.mode == StereoPostProcessMode::BlurWave
+        ? (settings.waveMaxSigmaAtCorner ? 0.f : settings.waveMaxSigmaPercent)
+        : settings.blurRadiusPixels;
     material.params1 = {
         settings.outsideBrightness,
         settings.edgeSoftnessShortAxis01,
-        settings.blurRadiusPixels,
+        radiusParam,
         encodedModeAndBlurStrength,
     };
 
@@ -397,7 +405,7 @@ bool UsesBlurWave(const VarjoXR::XRMaterial& material) noexcept
 
 BlurWaveConstants MakeBlurWaveConstants(
     const VarjoXR::XRMaterial& material, const std::optional<glm::vec2>& gazeUv,
-    double elapsedSeconds, double sigma, double& phase)
+    double elapsedSeconds, double& phase)
 {
     BlurWaveConstants wave{};
     const glm::vec2 size = material.processing.outputSize == glm::uvec2(0)
@@ -411,22 +419,38 @@ BlurWaveConstants MakeBlurWaveConstants(
     wave.blend[0] = std::clamp((material.params1.w - ModeToFloat(StereoPostProcessMode::BlurWave)) *
                                10.f, 0.f, 1.f);
 
-    // The reference Viewer uses a 1 m wide virtual image viewed from 1 m.
+    // Wave motion uses the farthest corner, regardless of the strength setting.
     const glm::vec2 farthest = glm::max(center, last - center);
-    const double thetaMax = std::atan2(std::hypot(farthest.x, farthest.y), size.x);
-    if (thetaMax <= 0.0) return wave;
-    double u = 0.0;
-    if (gazeUv) {
-        const glm::vec2 delta = *gazeUv * last - center;
-        const double ellipseDistance = std::hypot(delta.x / radii.x, delta.y / radii.y);
-        if (ellipseDistance > 1.0) {
-            const double distance = std::hypot(delta.x, delta.y);
-            const double thetaRoi = std::atan2(distance / ellipseDistance, size.x);
-            if (thetaMax > thetaRoi) {
-                u = std::clamp((std::atan2(distance, size.x) - thetaRoi) / (thetaMax - thetaRoi), 0.0, 1.0);
-            }
-        }
+    const float maxRadius = std::hypot(farthest.x, farthest.y);
+    const double sigmaDistance = material.params1.z > 0.f
+        ? std::min<double>(maxRadius, std::min(last.x, last.y) * (material.params1.z / 100.0))
+        : maxRadius;
+    filterObservation.waveRoiPx = wave.roiPixels;
+    filterObservation.maxSigmaDistancePx = sigmaDistance;
+
+    // The Viewer subtracts in UV space before promoting pixel offsets to double.
+    const glm::vec2 centerUv(material.params0);
+    const glm::dvec2 delta((gazeUv.value_or(centerUv) - centerUv) * last);
+    const double ellipseDistance = std::hypot(delta.x / radii.x, delta.y / radii.y);
+    if (!(ellipseDistance > 1.0) || maxRadius <= 0.f) {
+        phase = 0.0;
+        filterObservation.sigmaPx = 0.0;
+        filterObservation.speedDegS = 0.0;
+        filterObservation.ringRadiiPx = {};
+        return wave; // No rings; the base blur outside the ROI stays active.
     }
+
+    const double width = size.x;
+    const double distance = std::hypot(delta.x, delta.y);
+    const double theta = std::atan2(distance, width);
+    const double thetaRoi = std::atan2(distance / ellipseDistance, width);
+    const double thetaMax = std::atan2(maxRadius, width);
+    const double u = thetaMax > thetaRoi
+        ? std::clamp((theta - thetaRoi) / (thetaMax - thetaRoi), 0.0, 1.0) : 0.0;
+    const double limit = std::atan2(sigmaDistance, width);
+    const double strength = limit > thetaRoi
+        ? std::clamp((theta - thetaRoi) / (limit - thetaRoi), 0.0, 1.0) : 1.0;
+    const double sigma = 5.0 + 8.0 * strength;
     constexpr double radiansPerDegree = 0.017453292519943295;
     const double spacing = thetaMax / 3.0;
     const double speed = (5.0 + 25.0 * u) * radiansPerDegree;
@@ -440,7 +464,6 @@ BlurWaveConstants MakeBlurWaveConstants(
     filterObservation.sigmaPx = sigma;
     filterObservation.speedDegS = speed / radiansPerDegree;
     filterObservation.ringRadiiPx = {wave.rings[0], wave.rings[1], wave.rings[2]};
-    filterObservation.waveRoiPx = wave.roiPixels;
 
     const int radius = static_cast<int>(std::ceil(3.0 * sigma));
     wave.rings[3] = static_cast<float>(radius);
@@ -448,8 +471,8 @@ BlurWaveConstants MakeBlurWaveConstants(
     wave.weights[0] = 1.f;
     for (int i = 1; i <= radius; ++i) {
         const double weight = std::exp(-0.5 * i * i / (sigma * sigma));
-        sum += 2.0 * weight;
         wave.weights[i] = static_cast<float>(weight);
+        sum += 2.0 * wave.weights[i];
     }
     for (int i = 0; i <= radius; ++i) wave.weights[i] /= static_cast<float>(sum);
     return wave;
@@ -626,13 +649,6 @@ void UpdateBlurWaveFrame(
     const bool wasActive = animation.active[0] || animation.active[1];
     if (!wasActive && !PlaneUsesBlurWave(plane)) return;
 
-    // Start weak on activation and sample the same ten-second cycle for both eyes.
-    constexpr double periodSeconds = 10.0;
-    constexpr double twoPi = 6.283185307179586;
-    animation.cycleSeconds = wasActive
-        ? std::fmod(animation.cycleSeconds + std::max(0.0, elapsedSeconds), periodSeconds)
-        : 0.0;
-    const double sigma = 9.0 - 4.0 * std::cos(twoPi * animation.cycleSeconds / periodSeconds);
     for (auto eye : {VarjoXR::Eye::Left, VarjoXR::Eye::Right}) {
         auto& material = plane.material(eye);
         auto& processing = material.processing;
@@ -657,7 +673,7 @@ void UpdateBlurWaveFrame(
             continue;
         }
 
-        const auto wave = MakeBlurWaveConstants(material, gazeUv, elapsedSeconds, sigma, phase);
+        const auto wave = MakeBlurWaveConstants(material, gazeUv, elapsedSeconds, phase);
         std::memcpy(destination, &wave, sizeof(wave));
         animation.active[index] = true;
     }

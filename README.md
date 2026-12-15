@@ -238,19 +238,23 @@ out\build\default\Release\FilterRenderingTest.exe
 
 通常の起動引数に `--postprocess blur-wave` を追加し、ImGui の
 `Apply command-line postprocess` をオンにすると、HMD 上のカメラ映像に
-DynSWave のブラー帯を表示します。既定は両眼です。描画側の `eyeModes` では
-`StereoPostProcessMode::BlurWave` を片眼だけにも指定できます。
+視線連動のブラー帯を表示します。両眼用の `blur-wave` と片眼用の `blur-wave-left`、
+`blur-wave-right` は同じ距離設定を使います。
 
-ROI 内は元の校正後映像を表示し、ROI 外には σ=3 px のガウシアンブラーをかけます。
-フィルタの有効中は最大 3 本のブラー帯が ROI に向かって移動し続けます。
-帯の中心の σ は有効化時の 5 px から 5 秒で 13 px に達し、次の 5 秒で 5 px に戻ります。
-この 10 秒周期の余弦変化は両眼で同期します。
+ROI 内は鮮明に保ち、ROI 外には σ=3 px の基本ブラーをかけます。視線が ROI 外にあるときだけ、
+最大 3 本のブラー帯が ROI に向かって移動します。ROI 内・境界・視線無効時（100 ms を超えた
+サンプルを含む）は帯を消して位相をリセットし、ROI 外の基本ブラーは残します。
 帯の中心幅は片眼の画像幅の 5%、両端の滑らかな遷移を含む全幅は 10% です。
-角度の換算は Viewer と同じく仮想画像幅 1 m・視距離 1 m を用います。
 
-初期 ROI は画像短辺の 10% を半径とする円で、既存の ROI スライダーで楕円にも設定できます。
-視線が ROI 内にある場合や有効な視線がない場合（100 ms を超えたサンプルを含む）、帯は 5°/s で移動します。
-視線が ROI 境界から外側へ離れるほど速度が上がり、最大 30°/s になります。
+初期 ROI は画像短辺の 10% を半径とする円です。帯の σ は ROI 境界のすぐ外側で約 5 px、
+ROI 中心から短辺の **20%** 以上離れると 13 px で一定になります。中心からの距離は片眼の
+出力画像の短辺の両端の画素中心間で測ります。1536×1536 の映像なら初期値は 307 px です。
+
+ImGui の Postprocess → Max sigma distance で最大強度に達する距離を 1～150% で調整できます。
+最も遠い角までが上限です。`Use farthest corner` をオンにするとその角までの距離を使います。
+指定距離が ROI 内に収まる方向では、視線が ROI を出た直後から最大強度になります。
+速度は距離設定とは独立で、視線が ROI 境界から最遠の角まで離れるにつれ 5～30°/s に変化します。
+角度換算は仮想画像幅 1 m・視距離 1 m を用います。
 
 ## 片眼の ROI 外ブラー
 
@@ -275,7 +279,7 @@ ROI の中心 X/Y と半径 X/Y に加えて、次の項目を表示します。
 |---|---|
 | `highlight` | Edge softness、Darken strength |
 | `blur` | Edge softness、Blur radius px、Blur strength |
-| `blur-wave` | Blur strength |
+| `blur-wave` | Blur strength、Max sigma distance |
 
 記録開始時に実験ディレクトリへ `<project>_filter_state.csv` を追加します。
 UTF-8 BOM 付きで、全条件で共通の列を使います。同じカメラ画像を再表示した場合も
@@ -298,6 +302,9 @@ UTF-8 BOM 付きで、全条件で共通の列を使います。同じカメラ�
 - `base_blur_sigma_px` は波の背景ブラーの固定値です。`wave_*` は波の動作中に使った
   σ、角速度（度/秒）、位相（rad）、リング半径（px）、視線の有効性と UV、ROI の画素座標です。
   無効な視線では `wave_gaze_valid=0` になり、座標は `NaN` になります。
+  基本ブラーだけのときは角速度と位相が 0、帯の σ と各リング半径が `NaN` になります。
+- `wave_max_sigma_percent` は最大強度に達する距離の設定値（初期値 20、最遠の角を使用中は 0）、
+  `effective_wave_max_sigma_distance_px` は描画に用いた距離です。対象外の値は `NaN` です。
 
 CSV の書き込みは専用スレッドが担当し、終了時に残りの行を書き出します。
 書き込みエラーやキュー超過はコンソールの `[FILTER]` で報告し、他の記録は継続します。

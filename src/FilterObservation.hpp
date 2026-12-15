@@ -15,6 +15,7 @@ struct FilterObservation {
 
     // One binocular gaze and synchronized rings, or the selected eye only.
     double sigmaPx = 0;
+    double maxSigmaDistancePx = 0;
     double speedDegS = 0;
     std::array<float, 3> ringRadiiPx{};
     std::array<float, 4> waveRoiPx{};

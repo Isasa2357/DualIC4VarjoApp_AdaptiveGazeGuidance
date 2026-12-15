@@ -100,7 +100,7 @@ int main()
     std::getline(csv, line);
     assert(line.substr(0, 3) == "\xEF\xBB\xBF");
     const auto columns = Split(line.substr(3));
-    assert(columns.size() == 45);
+    assert(columns.size() == 47);
     std::size_t i = 0;
     while (std::getline(csv, line)) {
         const auto values = Split(line);
@@ -118,17 +118,28 @@ int main()
         assert((row.at("darken_strength") == "0.75") == highlight);
         assert((row.at("blur_radius_px") == "NaN") == (name == "none" || highlight || wave));
         assert((row.at("edge_softness") == "NaN") == (name == "none" || wave));
+        assert(row.at("wave_max_sigma_percent") == (wave ? "20" : "NaN"));
         if (i < 40) {
             const bool on = name != "none" && (i % 4 == 1 || i % 4 == 2);
             assert(row.at("apply") == (on ? "1" : "0"));
             assert(row.at("roi_center_x") == (name == "none" ? "NaN" : "0"));
             assert(row.at("effective_roi_center_x") == (on ? "0" : "NaN"));
             if (wave && on) {
-                assert(row.at("wave_sigma_px") == (i % 4 == 1 ? "5" : "13"));
-                assert(row.at("wave_gaze_valid") == (i % 4 == 1 ? "0" : "1"));
-                assert(std::stod(row.at("wave_speed_deg_s")) >= 5.);
-                assert(std::stod(row.at("wave_ring_3_radius_px")) > 0.);
+                const bool valid = i % 4 == 2;
+                assert(row.at("base_blur_sigma_px") == "3");
+                assert(row.at("effective_wave_max_sigma_distance_px") == "172.6");
+                assert(row.at("wave_sigma_px") == (valid ? "13" : "NaN"));
+                assert(row.at("wave_gaze_valid") == (valid ? "1" : "0"));
+                if (valid) {
+                    assert(std::stod(row.at("wave_speed_deg_s")) >= 5.);
+                    assert(std::stod(row.at("wave_ring_3_radius_px")) > 0.);
+                } else {
+                    assert(row.at("wave_speed_deg_s") == "0");
+                    assert(row.at("wave_phase_rad") == "0");
+                    assert(row.at("wave_ring_3_radius_px") == "NaN");
+                }
             } else {
+                assert(row.at("effective_wave_max_sigma_distance_px") == "NaN");
                 assert(row.at("wave_sigma_px") == "NaN");
             }
         } else {

@@ -43,6 +43,8 @@ enum class StereoPostProcessMode : std::uint32_t {
     OutsideBlur = 4,
 };
 
+inline constexpr float kDefaultWaveMaxSigmaPercent = 20.f;
+
 struct StereoPostProcessSettings {
     StereoPostProcessMode mode = StereoPostProcessMode::None;
     bool enabled = false;
@@ -63,6 +65,10 @@ struct StereoPostProcessSettings {
     float blurRadiusPixels = 6.0f;
     float blurSigmaPixels = 3.0f;
     float blurStrength01 = 1.0f;
+
+    // Peak sigma distance from the ROI center as a percentage of the short image span.
+    bool waveMaxSigmaAtCorner = false;
+    float waveMaxSigmaPercent = kDefaultWaveMaxSigmaPercent;
 
     // When unset, both eyes follow the shared mode selected by the caller.
     std::optional<VarjoXR::EyeArray<StereoPostProcessMode>> eyeModes;
@@ -138,7 +144,6 @@ void UpdatePlanePostProcessReveal(
 
 // Advance the inward rings once per submitted frame on the render thread.
 struct BlurWaveAnimation {
-    double cycleSeconds = 0.0;
     VarjoXR::EyeArray<double> phaseRadians{};
     VarjoXR::EyeArray<bool> active{};
 };

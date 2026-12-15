@@ -21,7 +21,8 @@ constexpr char header[] =
     "base_blur_sigma_px,wave_sigma_px,wave_speed_deg_s,wave_phase_rad,"
     "wave_ring_1_radius_px,wave_ring_2_radius_px,wave_ring_3_radius_px,"
     "wave_gaze_valid,wave_gaze_x,wave_gaze_y,"
-    "wave_roi_center_x_px,wave_roi_center_y_px,wave_roi_radius_x_px,wave_roi_radius_y_px\r\n";
+    "wave_roi_center_x_px,wave_roi_center_y_px,wave_roi_radius_x_px,wave_roi_radius_y_px,"
+    "wave_max_sigma_percent,effective_wave_max_sigma_distance_px\r\n";
 
 float BlurStrength(float encoded) noexcept
 {
@@ -68,15 +69,18 @@ void WriteRow(std::ostream& out, const FilterStateRow& row)
 
     const bool wave = p.usesWave && row.waveRunning;
     number(p.usesWave, 3.0); // fixed base kernel in BlurWaveShader.hpp
-    number(wave, obs.sigmaPx);
+    const bool rings = wave && obs.sigmaPx > 0.0;
+    number(rings, obs.sigmaPx);
     number(wave, obs.speedDegS);
     number(wave, row.phaseRadians);
-    for (float radius : obs.ringRadiiPx) number(wave, radius);
+    for (float radius : obs.ringRadiiPx) number(rings, radius);
     number(wave, row.gazeUv.has_value());
     const auto gaze = row.gazeUv.value_or(glm::vec2(0.f));
     number(wave && row.gazeUv, gaze.x);
     number(wave && row.gazeUv, gaze.y);
     for (float value : obs.waveRoiPx) number(wave, value);
+    number(p.usesWave, s.waveMaxSigmaAtCorner ? 0.f : s.waveMaxSigmaPercent);
+    number(wave, obs.maxSigmaDistancePx);
     out << "\r\n";
 }
 

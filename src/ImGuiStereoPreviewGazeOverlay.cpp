@@ -658,6 +658,21 @@ void DrawPostProcessPanel()
     if (params.usesBlurStrength) {
         changed |= ImGui::SliderFloat("Blur strength", &settings.blurStrength01, 0.0f, 1.0f, "%.3f");
     }
+    if (params.usesWave) {
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Max sigma distance");
+        changed |= ImGui::Checkbox("Use farthest corner", &settings.waveMaxSigmaAtCorner);
+        if (!settings.waveMaxSigmaAtCorner) {
+            ImGui::TextDisabled("From ROI center / short side");
+            ImGui::SetNextItemWidth(-1.0f);
+            changed |= ImGui::SliderFloat("##MaxSigmaDistance", &settings.waveMaxSigmaPercent,
+                1.0f, 150.0f, "%.1f%%", ImGuiSliderFlags_AlwaysClamp);
+            if (settings.waveMaxSigmaPercent <=
+                100.f * std::max(settings.radiusXShortAxis01, settings.radiusYShortAxis01)) {
+                ImGui::TextWrapped("Where the distance is inside the ROI, waves start at full sigma.");
+            }
+        }
+    }
 
     if (changed) {
         settings.centerX01 = std::clamp(settings.centerX01, 0.0f, 1.0f);

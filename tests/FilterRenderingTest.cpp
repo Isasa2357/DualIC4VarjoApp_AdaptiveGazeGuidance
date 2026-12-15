@@ -1,6 +1,9 @@
 // Exercise the actual Plane setup without cameras or a headset.
 #include "StereoCalibrationSupport.hpp"
 
+#include "FilterObservation.hpp"
+
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -44,6 +47,61 @@ void CheckShader(const VarjoXR::TextureProcessingDesc& processing)
     if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
     Check(SUCCEEDED(hr), "D3DCompile failed");
 #endif
+}
+
+void CheckMaxSigmaDistance()
+{
+    VarjoXR::XRPlane plane;
+    plane.setTexture(std::make_shared<VarjoXR::XRTexture>(
+        VarjoXR::BackendType::D3D12, 2049, 1025, VarjoXR::TextureOwnership::External));
+    StereoPostProcessSettings s;
+    s.mode = Mode::BlurWave;
+    s.enabled = true;
+    s.centerX01 = 0.25f;
+    s.radiusShortAxis01 = s.radiusXShortAxis01 = s.radiusYShortAxis01 = 128.f / 1025.f;
+    BlurWaveAnimation animation;
+    auto sample = [&](float x) {
+        UpdatePlanePostProcessState(plane, s, 0.f);
+        UpdateBlurWaveFrame(plane, animation, glm::vec2(x, 0.5f), 0.);
+        return filterObservation;
+    };
+    const auto initial = sample(0.375f);
+    Check(!s.waveMaxSigmaAtCorner && s.waveMaxSigmaPercent == 20.f &&
+        std::abs(initial.maxSigmaDistancePx - 204.8) < 1.e-6 && initial.sigmaPx == 13.,
+        "Expected the 20 percent default");
+    Check(sample(0.34f).sigmaPx < 13., "Wave saturated too soon");
+    s.waveMaxSigmaAtCorner = true;
+    const auto original = sample(0.375f); // 256 pixels right of the ROI center.
+    s.waveMaxSigmaAtCorner = false;
+    s.waveMaxSigmaPercent = 50.f;
+    const auto middle = sample(0.375f);
+    Check(middle.maxSigmaDistancePx == 512. && original.sigmaPx < middle.sigmaPx &&
+        middle.sigmaPx < 13., "Wrong short-side distance or intermediate sigma");
+    Check(sample(0.5f).sigmaPx == 13., "Sigma did not reach the target at 50 percent");
+    s.waveMaxSigmaPercent = 25.f;
+    const auto peak = sample(0.375f);
+    Check(peak.maxSigmaDistancePx == 256. && peak.sigmaPx == 13., "Slider did not move the peak");
+    Check(peak.speedDegS == original.speedDegS && peak.ringRadiiPx == original.ringRadiiPx,
+        "Changing sigma distance changed wave motion");
+    Check(sample(0.75f).sigmaPx == 13., "Sigma must stay saturated beyond the target");
+    s.waveMaxSigmaPercent = 10.f;
+    Check(sample(0.3125f).sigmaPx == 0. && sample(0.313f).sigmaPx == 13.,
+        "A target inside the ROI must preserve the clear area and saturate just outside");
+    UpdateBlurWaveFrame(plane, animation, glm::vec2(0.75f, 0.5f), 0.01);
+    const auto start = animation.phaseRadians;
+    Check(start[0] > 0. && start[0] == start[1], "Both eyes must move together");
+    for (auto gaze : {std::optional<glm::vec2>{}, std::optional<glm::vec2>{{0.25f, 0.5f}}}) {
+        UpdateBlurWaveFrame(plane, animation, gaze, 1.);
+        for (auto eye : {Eye::Left, Eye::Right}) {
+            const auto& mat = plane.material(eye);
+            Check(ReadConstant<float>(mat, 92) == 0.f && ReadConstant<float>(mat, 96) > 0.99f &&
+                animation.phaseRadians[VarjoXR::EyeIndex(eye)] == 0., "Expected only base blur");
+        }
+        UpdateBlurWaveFrame(plane, animation, glm::vec2(0.75f, 0.5f), 0.01);
+        Check(animation.phaseRadians == start, "Wave did not restart from zero");
+    }
+    s.waveMaxSigmaAtCorner = true;
+    Check(sample(0.375f).sigmaPx == original.sigmaPx, "Corner mode did not restore the original curve");
 }
 
 void Run()
@@ -133,6 +191,7 @@ int main()
 {
     try {
         Run();
+        CheckMaxSigmaDistance();
         std::cout << "Filter rendering checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
