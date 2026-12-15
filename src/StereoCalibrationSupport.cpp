@@ -283,7 +283,7 @@ float4 SampleLinear(float2 sourcePixel)
     return lerp(lerp(c00, c10, fraction.x), lerp(c01, c11, fraction.x), fraction.y);
 }
 
-float4 SampleRemappedOutputPixel(float2 destinationPixel)
+float4 ReadVideoPixel(float2 destinationPixel)
 {
     // All callers supply in-bounds integer output pixels.
     if (rawInput != 0) return xrInput.Load(int3(int2(destinationPixel), 0));
@@ -305,6 +305,19 @@ float4 SampleRemappedOutputPixel(float2 destinationPixel)
     }
 
     return SampleLinear(sourcePixel);
+}
+
+float SrgbToLinear(float v)
+{
+    return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+// Decode every video sample before the gaze filters. The sRGB RTV encodes
+// the final plane output, so the display pixel shader stays a passthrough.
+float4 SampleRemappedOutputPixel(float2 destinationPixel)
+{
+    float4 p = ReadVideoPixel(destinationPixel);
+    return float4(SrgbToLinear(p.r), SrgbToLinear(p.g), SrgbToLinear(p.b), p.a);
 }
 
 )hlsl") + kBlurWaveComputeHlsl + kStereoFilterComputeHlsl;
@@ -377,7 +390,6 @@ void ApplyMaterialPostProcessParams(
 
     auto& processing = material.processing;
     if (processing.hlsl.empty()) {
-        if (mode == 0.0f) return;
         // VarjoXR resolves a zero output size against the current source texture.
         processing = MakeProcessing(CalibrationHomography{}, {0.f, 0.f, 0.f, 1.f}, {});
         if (material.planePixelShaderHlsl.empty()) plane.setPixelShaderHLSL(eye, kDisplayPixelShader);
@@ -387,8 +399,8 @@ void ApplyMaterialPostProcessParams(
         throw std::logic_error("Unexpected stereo processing constant buffer");
     }
     const bool raw = processing.outputSize == glm::uvec2(0);
-    // Keep calibration active with Apply off. A raw eye can bypass compute entirely.
-    processing.enabled = !raw || mode != 0.0f;
+    // Both eyes need sRGB decoding even without rectification or a gaze filter.
+    processing.enabled = true;
     FilterConstants filter{};
     filter.roi = {material.params0.x, material.params0.y, material.params0.z, material.params0.w};
     filter.effect = {settings.outsideBrightness, settings.edgeSoftnessShortAxis01,

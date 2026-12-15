@@ -217,15 +217,14 @@ void Run()
                         const auto& pass = mat.processing;
                         const auto selected = apply ? s.modeForEye(eye) : Mode::None;
                         const bool wave = selected == Mode::BlurWave;
-                        Check(pass.enabled == (calibrated || selected != Mode::None), "Wrong bypass");
+                        Check(pass.enabled && !pass.hlsl.empty(), "Missing binocular sRGB processing");
+                        Check(mat.texture == source, "Display processing replaced the camera texture");
                         Check(animation.active[VarjoXR::EyeIndex(eye)] == wave, "Wrong wave eye");
-                        if (pass.hlsl.empty()) {
-                            Check(!pass.enabled, "Missing processing shader");
-                            continue;
-                        }
                         if (shader.empty()) {
                             CheckShader(pass);
                             shader = pass.hlsl;
+                            Check(shader.find("SrgbToLinear(p.r), SrgbToLinear(p.g), SrgbToLinear(p.b), p.a") !=
+                                  std::string::npos, "Expected fixed RGB decoding with unchanged alpha");
                         }
                         Check(pass.hlsl == shader && pass.timing == VarjoXR::ProcessingTiming::BeforeRenderEachFrame,
                             "Shader changed during a parameter update");

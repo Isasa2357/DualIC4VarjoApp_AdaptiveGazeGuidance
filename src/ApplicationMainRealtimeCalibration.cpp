@@ -364,7 +364,7 @@ int main(int argc, char** argv)
 
         VarjoXR::Backends::D3D12::D3D12BackendDesc backendDesc{};
         backendDesc.varjoTextureFormat = varjo_TextureFormat_R8G8B8A8_SRGB;
-        std::cout << "[DISPLAY] Varjo swapchain=R8G8B8A8_SRGB\n";
+        std::cout << "[DISPLAY] Varjo swapchain=R8G8B8A8_SRGB decode_srgb=1\n";
         auto backend = VarjoXR::Backends::D3D12::CreateBackend(core, backendDesc);
         VarjoXR::XRSpace space({session, std::move(backend)});
         auto& d3dBackend =
@@ -510,6 +510,9 @@ int main(int argc, char** argv)
                 config.outputBaseDirectory, config.projectName, config.metadataCsv);
             config.metadataCsv = outputLayout.renderedFramesCsv;
             std::cout << "[OUTPUT] directory: " << outputLayout.directory.string() << '\n';
+        } else {
+            // Decode both unrectified eyes from the first calibration frame.
+            UpdatePlanePostProcessState(plane, {}, 0.f);
         }
 
         // The third shared output has exactly one consumer for this process.
