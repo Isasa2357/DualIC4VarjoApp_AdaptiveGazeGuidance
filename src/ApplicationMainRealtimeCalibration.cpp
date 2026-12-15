@@ -362,7 +362,10 @@ int main(int argc, char** argv)
                 "Varjo session initialization failed: " + session->lastError());
         }
 
-        auto backend = VarjoXR::Backends::D3D12::CreateBackend(core);
+        VarjoXR::Backends::D3D12::D3D12BackendDesc backendDesc{};
+        backendDesc.varjoTextureFormat = varjo_TextureFormat_R8G8B8A8_SRGB;
+        std::cout << "[DISPLAY] Varjo swapchain=R8G8B8A8_SRGB\n";
+        auto backend = VarjoXR::Backends::D3D12::CreateBackend(core, backendDesc);
         VarjoXR::XRSpace space({session, std::move(backend)});
         auto& d3dBackend =
             static_cast<VarjoXR::Backends::D3D12::D3D12Backend&>(
