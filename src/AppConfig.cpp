@@ -94,21 +94,40 @@ bool HasHelpArgument(int argc, char** argv) noexcept
     return false;
 }
 
-bool ScanPersonalizationName(
+bool ScanModeAndPersonalizationName(
     int argc,
     char** argv,
     AppConfig& config,
     std::string& error)
 {
     config.personalizationName = "DEFAULT";
-    for (int i = 1; i < argc; ++i) {
+    bool modeSpecified = false;
+    // All non-help arguments are option/value pairs. Resolve the mode before
+    // loading any Varjo plane preferences or creating their directory.
+    for (int i = 1; i < argc; i += 2) {
         const std::string option = argv[i] ? argv[i] : "";
-        if (option != "--name") continue;
+        if (option != "--name" && option != "--mode") continue;
         if (i + 1 >= argc || !argv[i + 1]) {
-            error = "Missing value for --name";
+            error = "Missing value for " + option;
             return false;
         }
-        config.personalizationName = argv[++i];
+        const std::string value = argv[i + 1];
+        if (option == "--name") {
+            config.personalizationName = value;
+            continue;
+        }
+        if (modeSpecified) {
+            error = "Specify --mode only once";
+            return false;
+        }
+        modeSpecified = true;
+        if (value == "record") config.mode = RunMode::Record;
+        else if (value == "calibration") config.mode = RunMode::Calibration;
+        else if (value == "camera-setup") config.mode = RunMode::CameraSetup;
+        else {
+            error = "Expected --mode record, calibration or camera-setup";
+            return false;
+        }
     }
     if (config.personalizationName.empty()) {
         config.personalizationName = "DEFAULT";
@@ -154,10 +173,10 @@ bool ParseArguments(
         return true;
     }
 
-    if (!ScanPersonalizationName(argc, argv, config, error)) {
+    if (!ScanModeAndPersonalizationName(argc, argv, config, error)) {
         return false;
     }
-    if (!PersonalizationSettings::LoadIntoConfig(config, error)) {
+    if (config.mode != RunMode::CameraSetup && !PersonalizationSettings::LoadIntoConfig(config, error)) {
         return false;
     }
 
@@ -176,10 +195,9 @@ bool ParseArguments(
         return false;
     };
 
-    bool modeSpecified = false;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i] ? argv[i] : "";
-        if (option == "--name") {
+        if (option == "--name" || option == "--mode") {
             ++i;
             continue;
         }
@@ -195,14 +213,7 @@ bool ParseArguments(
         if (!raw) return false;
         const std::string value = raw;
 
-        if (option == "--mode") {
-            if (modeSpecified || (value != "record" && value != "calibration")) {
-                error = "Specify --mode record or --mode calibration only once";
-                return false;
-            }
-            modeSpecified = true;
-            config.mode = value == "record" ? RunMode::Record : RunMode::Calibration;
-        } else if (option == "--left-serial") {
+        if (option == "--left-serial") {
             config.left.selector.serial = value;
         } else if (option == "--right-serial") {
             config.right.selector.serial = value;
@@ -430,7 +441,7 @@ void PrintUsage(std::ostream& out)
 {
     out <<
         "DualIC4VarjoApp shared ReadOnly display stage (D3D12 / IC4Ext v2)\n\n"
-        "  --mode record|calibration        Default: record\n"
+        "  --mode record|calibration|camera-setup   Default: record\n"
         "Experiment output (record mode only):\n"
         "  --dir PATH                       Parent directory for experiment folders\n"
         "  --project NAME                   Requested experiment folder name\n"

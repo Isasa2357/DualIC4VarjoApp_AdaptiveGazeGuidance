@@ -65,11 +65,13 @@ def build_command(
         raise ValueError("Enter the serial IDs of both cameras.")
     if left_serial == right_serial:
         raise ValueError("Left and right serial IDs must identify different cameras.")
-    if mode not in ("record", "calibration"):
+    if mode not in ("record", "calibration", "camera-setup"):
         raise ValueError(f"Unknown mode: {mode}")
-    if calibration_path.is_dir() or calibration_path.name == "-":
-        raise ValueError("Select a calibration JSON file.")
-    command = [str(exe), "--mode", mode, "--calib", str(calibration_path)]
+    command = [str(exe), "--mode", mode]
+    if mode != "camera-setup":
+        if calibration_path.is_dir() or calibration_path.name == "-":
+            raise ValueError("Select a calibration JSON file.")
+        command.extend(["--calib", str(calibration_path), "--name", name])
     if mode == "record":
         document = read_calibration(calibration_path)
         profile = profile or document["default_profile"]
@@ -79,7 +81,7 @@ def build_command(
             "--dir", output_dir, "--project", project,
             "--calib-profile", profile, "--postprocess", postprocess,
         ])
-    else:
+    elif mode == "calibration":
         if calibration_path.resolve() in (LEFT_JSON.resolve(), RIGHT_JSON.resolve()):
             raise ValueError("Choose a different file from the camera configuration.")
         command.extend([
@@ -91,7 +93,6 @@ def build_command(
             "--postprocess", "none",
         ])
     return command + [
-        "--name", name,
         "--left-serial", left_serial,
         "--right-serial", right_serial,
         "--left-json", str(LEFT_JSON),
@@ -173,6 +174,13 @@ class LauncherApp(tk.Tk):
         ).grid(row=1, column=0, sticky="w", pady=4)
         ttk.Label(setup, text="Q: save/replace JSON and exit    R: reset    Esc: cancel").grid(
             row=1, column=1, columnspan=2, sticky="w",
+        )
+
+        ttk.Button(
+            setup, text="Camera setup", command=lambda: self.launch("Camera setup", mode="camera-setup"),
+        ).grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Label(setup, text="Check L/R and camera tilt without Varjo.    Q or Esc: exit").grid(
+            row=2, column=1, columnspan=2, sticky="w",
         )
 
         record = ttk.LabelFrame(root, text="Record using saved alignment", padding=8)
@@ -277,9 +285,9 @@ class LauncherApp(tk.Tk):
             messagebox.showerror("Config not found", f"Right JSON was not found:\n{RIGHT_JSON}")
             return
         try:
-            calibration_path = self.calibration_path()
+            calibration_path = CALIB_JSON if mode == "camera-setup" else self.calibration_path()
             name = self.name_var.get().strip() or "DEFAULT"
-            if mode == "calibration":
+            if mode != "record":
                 output_dir = project = profile = ""
                 postprocess = "none"
             else:
@@ -322,9 +330,13 @@ class LauncherApp(tk.Tk):
                 self.append_status(f"Calibration saved: {path}\n")
                 return
         if code != 0:
-            error = f"{mode} failed (exit code {code}). Check the calibration JSON and camera settings."
+            hint = ("Check the serial IDs, camera settings and trigger signal." if mode == "camera-setup"
+                    else "Check the calibration JSON and camera settings.")
+            error = f"{mode} failed (exit code {code}). {hint}"
             self.append_status(error + "\n")
             messagebox.showerror("Application failed", error)
+        elif mode == "camera-setup":
+            self.append_status("Camera setup finished. No files saved.\n")
         else:
             self.append_status("Recording finished.\n")
 

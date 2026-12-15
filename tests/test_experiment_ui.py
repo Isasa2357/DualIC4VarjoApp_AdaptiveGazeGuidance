@@ -52,6 +52,30 @@ class LauncherTest(unittest.TestCase):
         callback(mode, path)
         self.assertIsNone(self.app.last_process)
 
+    def test_setup_uses_only_camera_settings(self):
+        for field in ("calibration", "dir", "project", "name"):
+            getattr(self.app, field + "_var").set("")
+        self.app.launch("Camera setup", mode="camera-setup")
+        args = self.command()
+        self.assertEqual(args["--mode"], "camera-setup")
+        self.assertEqual((args["--left-serial"], args["--right-serial"]), ("111", "222"))
+        self.assertEqual(args["--left-json"], str(ui.LEFT_JSON))
+        self.assertEqual(args["--right-json"], str(ui.RIGHT_JSON))
+        for key in ("--calib", "--calib-profile", "--dir", "--project", "--name", "--postprocess"):
+            self.assertNotIn(key, args)
+        self.app.launch("Calibration", mode="calibration")
+        ui.subprocess.Popen.assert_called_once()
+        self.finish(0)
+        self.assertIn("Camera setup finished", self.app.append_status.call_args.args[0])
+        ui.messagebox.showerror.assert_not_called()
+
+    def test_setup_rejects_missing_or_duplicate_serial(self):
+        for value in ("", "111"):
+            self.app.right_serial_var.set(value)
+            self.app.launch("Camera setup", mode="camera-setup")
+        ui.subprocess.Popen.assert_not_called()
+        self.assertEqual(ui.messagebox.showerror.call_count, 2)
+
     def test_calibration_needs_no_project_or_previous_json(self):
         self.app.dir_var.set("")
         self.app.project_var.set("")

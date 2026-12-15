@@ -1,4 +1,5 @@
 #include "CheckerboardStereoCalibration.hpp"
+#include "CameraSetup.hpp"
 #include "PreCalibrationDisplayCalibration.hpp"
 #include "GuiControlBridge.hpp"
 #include "GracefulShutdownIntegration.hpp"
@@ -75,7 +76,7 @@ ParsedArguments ParseRealtimeArguments(int argc, char** argv)
             }
             result.calibrationPath = requireValue(index, option);
             if (result.calibrationPath.empty() || result.calibrationPath == "-") {
-                throw std::invalid_argument("--calib requires an explicit JSON path in both modes");
+                throw std::invalid_argument("--calib requires an explicit JSON path");
             }
         } else if (option == "--calib-profile") {
             if (!result.profile.empty()) {
@@ -120,8 +121,9 @@ std::vector<char*> MutableArguments(std::vector<std::string>& values)
 void PrintRealtimeUsage(std::ostream& output)
 {
     output
+        << "\nCamera setup: --mode camera-setup (no Varjo or --calib). Q or Esc exits.\n"
         << "\nStereo alignment:\n"
-        << "  --calib PATH                      Required. Output in calibration, input in record\n"
+        << "  --calib PATH                      Output in calibration, input in record\n"
         << "  --calib-profile NAME              Record only. Default: JSON default_profile\n"
         << "  Calibration: Q saves and exits, R resets, Esc cancels. No experiment recording.\n"
         << "  --calib-board-cols N              Inner corners horizontally (default 9)\n"
@@ -172,6 +174,96 @@ void PrintOneSyncStats(
         << '\n';
 }
 
+std::shared_ptr<D3D12CoreLib::D3D12Core> CreateCaptureCore(const AppConfig& config)
+{
+    D3D12CoreLib::D3D12CoreConfig coreConfig{};
+    coreConfig.enableDebugLayer = config.enableD3D12DebugLayer;
+    coreConfig.enableInfoQueue = config.enableD3D12DebugLayer;
+    coreConfig.enableDred = true;
+    coreConfig.createDirectQueue = true;
+    coreConfig.createCopyQueue = true;
+    return D3D12CoreLib::D3D12Core::CreateShared(coreConfig);
+}
+
+IC4Ext::FrameSyncOptions MakeSyncOptions(const AppConfig& config)
+{
+    IC4Ext::FrameSyncOptions syncOptions;
+    syncOptions.policy = IC4Ext::FrameSyncPolicy::TimestampNearest;
+    syncOptions.cameraIndices = {0, 1};
+    syncOptions.maxTimestampDiffNs = static_cast<std::uint64_t>(
+        std::llround(config.syncToleranceMs * 1'000'000.0));
+    syncOptions.maxBufferedFramesPerCamera =
+        config.syncBufferedFramesPerCamera;
+    syncOptions.timestampSource = config.timestampSource;
+    return syncOptions;
+}
+
+IC4Ext::CameraThreadOptions MakeCameraOptions(const AppConfig& config)
+{
+    IC4Ext::CameraThreadOptions cameraOptions;
+    cameraOptions.readTimeoutMs = config.cameraReadTimeoutMs;
+    cameraOptions.copyPerOutputQueue = true;
+    cameraOptions.stopOnReadError = false;
+    cameraOptions.copiedOutputFrameStride = 1;
+    cameraOptions.copiedOutputFrameBurst = 1;
+    return cameraOptions;
+}
+
+void StartCameraPair(
+    const AppConfig& config,
+    IC4Ext::D3D12CameraCaptureThread& leftCamera,
+    IC4Ext::D3D12CameraCaptureThread& rightCamera)
+{
+    if (!leftCamera.start()) {
+        throw std::runtime_error(
+            "left camera failed: " + leftCamera.lastError().message);
+    }
+    if (config.cameraStartDelayMs > 0) {
+        std::this_thread::sleep_for(
+            std::chrono::milliseconds(config.cameraStartDelayMs));
+    }
+    if (!rightCamera.start()) {
+        leftCamera.stopAndJoin();
+        throw std::runtime_error(
+            "right camera failed: " + rightCamera.lastError().message);
+    }
+}
+
+void RunCameraSetup(const AppConfig& config)
+{
+    std::cout << "[SETUP] L=" << config.left.selector.serial
+              << " R=" << config.right.selector.serial
+              << " | Q/Esc: exit | no Varjo or recording\n";
+    const auto core = CreateCaptureCore(config);
+    const auto backend = IC4Ext::D3D12BackendContext::FromCore(core);
+    auto input = std::make_shared<IC4Ext::D3D12IndexedFrameQueue>(
+        MakeQueueOptions(config.inputQueueSize));
+    auto output = std::make_shared<IC4Ext::D3D12SyncedFrameQueue>(MakeQueueOptions(1));
+
+    // Only one consumer. The cameras stop before the sync registration is retired.
+    IC4Ext::D3D12FrameSyncThread sync(input, output, MakeSyncOptions(config));
+    if (!sync.start()) {
+        throw std::runtime_error("camera sync failed: " + sync.lastError().message);
+    }
+    const auto options = MakeCameraOptions(config);
+    IC4Ext::D3D12CameraCaptureThread leftCamera(
+        config.left.selector, MakeCaptureConfig(config, config.left), backend, options);
+    IC4Ext::D3D12CameraCaptureThread rightCamera(
+        config.right.selector, MakeCaptureConfig(config, config.right), backend, options);
+    leftCamera.addOutputQueue(0, input);
+    rightCamera.addOutputQueue(1, input);
+    StartCameraPair(config, leftCamera, rightCamera);
+    try {
+        RunCameraSetupPreview(*output, backend, config.initialFrameTimeoutMs,
+                              config.maxRuntimeSeconds, GuiControlBridge::ApplicationExitRequestedStorage());
+    } catch (...) {
+        leftCamera.printStartupStats("left");
+        rightCamera.printStartupStats("right");
+        PrintOneSyncStats("setup", sync, *output);
+        throw;
+    }
+}
+
 } // namespace
 } // namespace DualIC4Varjo::RealtimeApp
 
@@ -207,6 +299,17 @@ int main(int argc, char** argv)
         PrintUsage(std::cout);
         PrintRealtimeUsage(std::cout);
         return 0;
+    }
+
+    // Exit here before calibration I/O, VarjoSession, the renderer and experiment services.
+    if (config.mode == RunMode::CameraSetup) {
+        try {
+            RunCameraSetup(config);
+            return 0;
+        } catch (const std::exception& exception) {
+            std::cerr << "[SETUP] " << exception.what() << '\n';
+            return 1;
+        }
     }
 
     const bool calibrating = config.mode == RunMode::Calibration;
@@ -248,13 +351,7 @@ int main(int argc, char** argv)
     std::unique_ptr<ImGuiStereoPreview> pcPreview;
 
     try {
-        D3D12CoreLib::D3D12CoreConfig coreConfig{};
-        coreConfig.enableDebugLayer = config.enableD3D12DebugLayer;
-        coreConfig.enableInfoQueue = config.enableD3D12DebugLayer;
-        coreConfig.enableDred = true;
-        coreConfig.createDirectQueue = true;
-        coreConfig.createCopyQueue = true;
-        core = D3D12CoreLib::D3D12Core::CreateShared(coreConfig);
+        core = CreateCaptureCore(config);
 
         session = std::make_shared<VarjoSession>();
         if (!session->valid() && !session->initialize()) {
@@ -275,14 +372,7 @@ int main(int argc, char** argv)
             config.planeY,
             -config.planeDistanceMeters};
 
-        IC4Ext::FrameSyncOptions syncOptions;
-        syncOptions.policy = IC4Ext::FrameSyncPolicy::TimestampNearest;
-        syncOptions.cameraIndices = {0, 1};
-        syncOptions.maxTimestampDiffNs = static_cast<std::uint64_t>(
-            std::llround(config.syncToleranceMs * 1'000'000.0));
-        syncOptions.maxBufferedFramesPerCamera =
-            config.syncBufferedFramesPerCamera;
-        syncOptions.timestampSource = config.timestampSource;
+        const auto syncOptions = MakeSyncOptions(config);
 
         auto varjoInput =
             std::make_shared<IC4Ext::D3D12IndexedFrameQueue>(
@@ -315,12 +405,7 @@ int main(int argc, char** argv)
 
         const auto captureBackend =
             IC4Ext::D3D12BackendContext::FromCore(core);
-        IC4Ext::CameraThreadOptions cameraOptions;
-        cameraOptions.readTimeoutMs = config.cameraReadTimeoutMs;
-        cameraOptions.copyPerOutputQueue = true;
-        cameraOptions.stopOnReadError = false;
-        cameraOptions.copiedOutputFrameStride = 1;
-        cameraOptions.copiedOutputFrameBurst = 1;
+        const auto cameraOptions = MakeCameraOptions(config);
 
         IC4Ext::D3D12CameraCaptureThread leftCamera(
             config.left.selector,
@@ -339,19 +424,7 @@ int main(int argc, char** argv)
         rightCamera.addOutputQueue(1, imguiInput);
         rightCamera.addOutputQueue(1, varjoInput);
 
-        if (!leftCamera.start()) {
-            throw std::runtime_error(
-                "left camera failed: " + leftCamera.lastError().message);
-        }
-        if (config.cameraStartDelayMs > 0) {
-            std::this_thread::sleep_for(
-                std::chrono::milliseconds(config.cameraStartDelayMs));
-        }
-        if (!rightCamera.start()) {
-            leftCamera.stopAndJoin();
-            throw std::runtime_error(
-                "right camera failed: " + rightCamera.lastError().message);
-        }
+        StartCameraPair(config, leftCamera, rightCamera);
 
         auto initialSet = varjoOutput->waitPopLatestFor(
             std::chrono::milliseconds(config.initialFrameTimeoutMs));

@@ -309,6 +309,9 @@ add_executable(DualIC4VarjoApp
     src/BlurWaveGaze.hpp
     src/BlurWaveShader.hpp
     src/CalibrationRuntimeBridge.hpp
+    src/CameraSetup.cpp
+    src/CameraSetup.hpp
+    src/CameraSetupOverlay.hpp
     src/CheckerboardStereoCalibration.cpp
     src/CheckerboardStereoCalibration.hpp
     src/CoordinatedCameraCaptureThread.hpp
@@ -428,3 +431,14 @@ else()
         "ic4core.dll was not found under IC4_SDK_ROOT. "
         "Ensure its bin/x64 directory is on PATH.")
 endif()
+
+# Pixel checks run without camera acquisition or a Varjo session.
+add_executable(CameraSetupOverlayTest EXCLUDE_FROM_ALL tests/CameraSetupOverlayTest.cpp)
+target_compile_features(CameraSetupOverlayTest PRIVATE cxx_std_17)
+target_include_directories(CameraSetupOverlayTest PRIVATE src ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(CameraSetupOverlayTest PRIVATE opencv_core opencv_imgproc)
+add_custom_command(TARGET CameraSetupOverlayTest POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        $<TARGET_RUNTIME_DLLS:CameraSetupOverlayTest>
+        $<TARGET_FILE_DIR:CameraSetupOverlayTest>
+    COMMAND_EXPAND_LISTS VERBATIM)

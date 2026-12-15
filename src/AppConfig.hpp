@@ -20,7 +20,7 @@ struct CameraAppConfig {
     std::optional<int> offsetY;
 };
 
-enum class RunMode { Record, Calibration };
+enum class RunMode { Record, Calibration, CameraSetup };
 
 struct AppConfig {
     RunMode mode = RunMode::Record;
