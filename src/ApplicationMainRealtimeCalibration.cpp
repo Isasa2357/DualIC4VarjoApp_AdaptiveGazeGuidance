@@ -26,6 +26,7 @@ struct ParsedArguments {
     std::vector<std::string> appArguments;
     std::filesystem::path calibrationPath;
     std::string profile;
+    bool srgbSwapchain = false;
     CheckerboardCalibrationOptions checkerboard;
 };
 
@@ -72,7 +73,13 @@ ParsedArguments ParseRealtimeArguments(int argc, char** argv)
 
     for (int index = 1; index < argc; ++index) {
         const std::string option = argv[index] ? argv[index] : "";
-        if (option == "--calib") {
+        if (option == "--varjo-swapchain") {
+            const auto format = requireValue(index, option);
+            if (format != "unorm" && format != "srgb") {
+                throw std::invalid_argument("--varjo-swapchain must be unorm or srgb");
+            }
+            result.srgbSwapchain = format == "srgb";
+        } else if (option == "--calib") {
             if (!result.calibrationPath.empty()) {
                 throw std::invalid_argument("--calib may be specified only once");
             }
@@ -124,6 +131,7 @@ void PrintRealtimeUsage(std::ostream& output)
 {
     output
         << "\nCamera setup: --mode camera-setup (no Varjo or --calib). Q or Esc exits.\n"
+        << "  --varjo-swapchain unorm|srgb      Varjo output (default unorm)\n"
         << "\nStereo alignment:\n"
         << "  --calib PATH                      Output in calibration, input in record\n"
         << "  --calib-profile NAME              Record only. Default: JSON default_profile\n"
@@ -362,7 +370,18 @@ int main(int argc, char** argv)
                 "Varjo session initialization failed: " + session->lastError());
         }
 
-        auto backend = VarjoXR::Backends::D3D12::CreateBackend(core);
+        VarjoXR::Backends::D3D12::D3D12BackendDesc backendDesc{};
+        backendDesc.varjoTextureFormat = parsed.srgbSwapchain
+            ? varjo_TextureFormat_R8G8B8A8_SRGB : varjo_TextureFormat_R8G8B8A8_UNORM;
+        auto displayConfig = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
+        displayConfig.srgbSwapchain = parsed.srgbSwapchain;
+        displayConfig.settings.decodeSrgb = parsed.srgbSwapchain;
+        displayConfig.settings.enabled = false; // Apply starts unchecked, including the first frame.
+        CalibrationRuntimeBridge::SetPostProcessRuntimeConfig(displayConfig);
+        std::cout << "[DISPLAY] Varjo swapchain=R8G8B8A8_"
+                  << (parsed.srgbSwapchain ? "SRGB" : "UNORM")
+                  << " initial decode_srgb=" << displayConfig.settings.decodeSrgb << '\n';
+        auto backend = VarjoXR::Backends::D3D12::CreateBackend(core, backendDesc);
         VarjoXR::XRSpace space({session, std::move(backend)});
         auto& d3dBackend =
             static_cast<VarjoXR::Backends::D3D12::D3D12Backend&>(
@@ -499,7 +518,7 @@ int main(int argc, char** argv)
         if (savedCalibration) {
             const auto& document = *savedCalibration;
             ValidateCalibrationInputGeometry(document, inputWidth, inputHeight);
-            ApplyCalibrationToPlane(plane, document, document.defaultProfile);
+            ApplyCalibrationToPlane(plane, document, document.defaultProfile, displayConfig.settings);
             UpdatePlaneAspectFromCalibration(plane, document);
             renderCalibrationInfo = {"json", document.defaultProfile, 1};
 

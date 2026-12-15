@@ -140,7 +140,8 @@ struct alignas(16) FilterConstants {
     std::array<float, 4> effect{}; // brightness, softness, radius in pixels, strength
     std::uint32_t mode = 0;
     std::uint32_t rawInput = 0;
-    std::array<std::uint32_t, 2> reserved{};
+    std::uint32_t decodeSrgb = 0;
+    std::uint32_t reserved = 0;
 };
 
 struct alignas(16) ProcessingConstants {
@@ -250,7 +251,8 @@ cbuffer RectificationConstants : register(b0)
     float4 effect;
     uint filterMode;
     uint rawInput;
-    uint2 reserved;
+    uint decodeSrgb;
+    uint reserved;
 };
 
 cbuffer XRTextureProcessingFrameConstants : register(b1)
@@ -283,7 +285,7 @@ float4 SampleLinear(float2 sourcePixel)
     return lerp(lerp(c00, c10, fraction.x), lerp(c01, c11, fraction.x), fraction.y);
 }
 
-float4 SampleRemappedOutputPixel(float2 destinationPixel)
+float4 ReadVideoPixel(float2 destinationPixel)
 {
     // All callers supply in-bounds integer output pixels.
     if (rawInput != 0) return xrInput.Load(int3(int2(destinationPixel), 0));
@@ -305,6 +307,20 @@ float4 SampleRemappedOutputPixel(float2 destinationPixel)
     }
 
     return SampleLinear(sourcePixel);
+}
+
+float SrgbToLinear(float v)
+{
+    return v <= 0.04045f ? v / 12.92f : pow((v + 0.055f) / 1.055f, 2.4f);
+}
+
+// Decode each rectified input sample once, before any gaze-dependent operation.
+// The D3D12 sRGB RTV (when selected) handles output encoding. Never encode here.
+float4 SampleRemappedOutputPixel(float2 destinationPixel)
+{
+    float4 p = ReadVideoPixel(destinationPixel);
+    if (decodeSrgb == 0) return p;
+    return float4(SrgbToLinear(p.r), SrgbToLinear(p.g), SrgbToLinear(p.b), p.a);
 }
 
 )hlsl") + kBlurWaveComputeHlsl + kStereoFilterComputeHlsl;
@@ -375,9 +391,10 @@ void ApplyMaterialPostProcessParams(
         encodedModeAndBlurStrength,
     };
 
+    const bool adjustDisplay = settings.decodeSrgb;
     auto& processing = material.processing;
     if (processing.hlsl.empty()) {
-        if (mode == 0.0f) return;
+        if (mode == 0.0f && !adjustDisplay) return;
         // VarjoXR resolves a zero output size against the current source texture.
         processing = MakeProcessing(CalibrationHomography{}, {0.f, 0.f, 0.f, 1.f}, {});
         if (material.planePixelShaderHlsl.empty()) plane.setPixelShaderHLSL(eye, kDisplayPixelShader);
@@ -388,13 +405,14 @@ void ApplyMaterialPostProcessParams(
     }
     const bool raw = processing.outputSize == glm::uvec2(0);
     // Keep calibration active with Apply off. A raw eye can bypass compute entirely.
-    processing.enabled = !raw || mode != 0.0f;
+    processing.enabled = !raw || mode != 0.0f || adjustDisplay;
     FilterConstants filter{};
     filter.roi = {material.params0.x, material.params0.y, material.params0.z, material.params0.w};
     filter.effect = {settings.outsideBrightness, settings.edgeSoftnessShortAxis01,
                      settings.blurRadiusPixels, settings.blurStrength01};
     filter.mode = static_cast<std::uint32_t>(settings.mode);
     filter.rawInput = raw ? 1u : 0u;
+    filter.decodeSrgb = adjustDisplay ? 1u : 0u;
     std::memcpy(data.data() + offsetof(ProcessingConstants, filter), &filter, sizeof(filter));
 }
 

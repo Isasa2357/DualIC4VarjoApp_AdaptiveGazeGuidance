@@ -604,6 +604,16 @@ void DrawPerformanceGraphs(float graphHeight)
     DrawRateGraph("IMU acquisition", performance.imu, "Samples", nullptr, nullptr, graphHeight);
 }
 
+void DrawVarjoDisplayPanel()
+{
+    auto config = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
+    ImGui::Text("Varjo output: %s", config.srgbSwapchain ? "sRGB" : "UNORM");
+    if (ImGui::Checkbox("Decode sRGB to linear", &config.settings.decodeSrgb))
+        CalibrationRuntimeBridge::SetPostProcessRuntimeConfig(config);
+    ImGui::TextDisabled("Both eyes / before gaze filter");
+    ImGui::Separator();
+}
+
 void DrawPostProcessPanel()
 {
     auto config = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
@@ -717,6 +727,8 @@ void DrawPerformancePanel()
 
     ImGui::SameLine();
     ImGui::BeginChild("PostprocessControls", ImVec2(0.0f, 0.0f), true);
+    DrawVarjoDisplayPanel();
+    ImGui::Spacing();
     DrawPostProcessPanel();
     ImGui::EndChild();
 }

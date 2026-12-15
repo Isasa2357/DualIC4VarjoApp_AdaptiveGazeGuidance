@@ -51,6 +51,7 @@ inline constexpr float kDefaultWaveMaxSigmaPercent = 20.f;
 double WaveMaxSigmaDistance(float corner, float shortSpan, float percent) noexcept;
 
 struct StereoPostProcessSettings {
+    bool decodeSrgb = false; // Applies to both eyes, independent of gaze effects.
     StereoPostProcessMode mode = StereoPostProcessMode::None;
     bool enabled = false;
     float centerX01 = 0.5f;

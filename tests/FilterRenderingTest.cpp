@@ -173,6 +173,44 @@ void CheckDebugView()
     Check(!mapping.sourceUv(Eye::Right, {0.f, 0.f}), "Invalid projective mapping");
 }
 
+void CheckVarjoDisplay(const StereoCalibrationDocument& doc)
+{
+    VarjoXR::XRPlane plane;
+    auto source = std::make_shared<VarjoXR::XRTexture>(
+        VarjoXR::BackendType::D3D12, 1536, 864, VarjoXR::TextureOwnership::External);
+    plane.setTexture(source);
+    StereoPostProcessSettings s;
+    UpdatePlanePostProcessState(plane, s, 0.f);
+    Check(!plane.material(Eye::Left).processing.enabled, "Expected original raw bypass");
+    s.decodeSrgb = true;
+    for (bool calibrated : {false, true}) {
+        if (calibrated) ApplyCalibrationToPlane(plane, doc, "test", s);
+        for (auto mode : {Mode::None, Mode::Darken, Mode::Blur, Mode::OutsideBlur, Mode::BlurWave}) {
+            s.mode = mode;
+            s.eyeModes.emplace();
+            (*s.eyeModes)[0] = mode;
+            for (bool apply : {false, true}) {
+                s.enabled = apply;
+                for (bool correct : {true, false, true}) {
+                    s.decodeSrgb = correct;
+                    UpdatePlanePostProcessReveal(plane, s, 0.25f, 4.f);
+                    for (auto eye : {Eye::Left, Eye::Right}) {
+                        const auto& m = plane.material(eye);
+                        const auto selected = apply && eye == Eye::Left ? mode : Mode::None;
+                        Check(m.texture == source, "Replaced shared camera source");
+                        Check(m.processing.enabled == (correct || calibrated || selected != Mode::None),
+                              "Wrong display processing bypass");
+                        Check(ReadConstant<std::uint32_t>(m, 312) == (correct ? 1u : 0u),
+                              "Display correction must follow both eyes independently of Apply");
+                        Check(ReadConstant<std::uint32_t>(m, 304) == static_cast<std::uint32_t>(selected),
+                              "Display switch changed gaze mode");
+                    }
+                }
+            }
+        }
+    }
+}
+
 void Run()
 {
     StereoCalibrationDocument doc;
@@ -188,6 +226,7 @@ void Run()
     auto& profile = doc.profiles["test"];
     profile.leftInverse.rows[2] = -2.;
     profile.rightInverse.rows[2] = 3.;
+    CheckVarjoDisplay(doc);
 
     VarjoXR::XRPlane plane;
     auto source = std::make_shared<VarjoXR::XRTexture>(

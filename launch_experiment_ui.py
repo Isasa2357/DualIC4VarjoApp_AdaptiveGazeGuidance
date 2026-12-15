@@ -59,7 +59,7 @@ def read_calibration(path: Path = CALIB_JSON) -> dict:
 def build_command(
     exe: Path, output_dir: str, project: str, name: str, postprocess: str,
     left_serial: str, right_serial: str, calibration_path: Path = CALIB_JSON,
-    *, mode: str = "record", profile: str = "",
+    *, mode: str = "record", profile: str = "", swapchain: str = "unorm",
 ) -> list[str]:
     if not left_serial or not right_serial:
         raise ValueError("Enter the serial IDs of both cameras.")
@@ -69,6 +69,9 @@ def build_command(
         raise ValueError(f"Unknown mode: {mode}")
     command = [str(exe), "--mode", mode]
     if mode != "camera-setup":
+        if swapchain not in ("unorm", "srgb"):
+            raise ValueError("Varjo output must be unorm or srgb.")
+        command.extend(["--varjo-swapchain", swapchain])
         if calibration_path.is_dir() or calibration_path.name == "-":
             raise ValueError("Select a calibration JSON file.")
         command.extend(["--calib", str(calibration_path), "--name", name])
@@ -133,6 +136,7 @@ class LauncherApp(tk.Tk):
         self.condition_var = tk.StringVar(value="none")
         self.calibration_var = tk.StringVar(value=str(CALIB_JSON))
         self.profile_var = tk.StringVar()
+        self.swapchain_var = tk.StringVar(value="unorm")
         self.last_process: subprocess.Popen[bytes] | None = None
 
         self._build_ui()
@@ -161,6 +165,11 @@ class LauncherApp(tk.Tk):
             width=20,
         )
         condition.grid(row=len(entries), column=1, sticky="w", pady=4)
+
+        ttk.Label(root, text="Varjo output").grid(row=len(entries), column=2, padx=4)
+        ttk.Combobox(
+            root, textvariable=self.swapchain_var, values=("unorm", "srgb"), state="readonly", width=10,
+        ).grid(row=len(entries), column=3, sticky="w")
 
         setup = ttk.LabelFrame(root, text="Stereo alignment (no recording)", padding=8)
         setup.grid(row=len(entries) + 1, column=0, columnspan=4, sticky="ew", pady=(10, 4))
@@ -296,7 +305,7 @@ class LauncherApp(tk.Tk):
             command = build_command(
                 exe, output_dir, project, name, postprocess,
                 self.left_serial_var.get().strip(), self.right_serial_var.get().strip(),
-                calibration_path, mode=mode, profile=profile,
+                calibration_path, mode=mode, profile=profile, swapchain=self.swapchain_var.get(),
             )
             self.last_process = subprocess.Popen(
                 command,

@@ -19,7 +19,7 @@ class LauncherTest(unittest.TestCase):
         for field, value in {
             "left_serial": "111", "right_serial": "222", "dir": "logs",
             "project": "test", "name": "person", "condition": "blur-wave-right",
-            "calibration": str(self.path), "profile": "",
+            "calibration": str(self.path), "profile": "", "swapchain": "unorm",
         }.items():
             variable = Mock()
             variable.get.return_value = value
@@ -52,12 +52,27 @@ class LauncherTest(unittest.TestCase):
         callback(mode, path)
         self.assertIsNone(self.app.last_process)
 
+    def test_varjo_output_is_independent_of_condition(self):
+        self.write_profiles()
+        for fmt in ("unorm", "srgb"):
+            self.app.swapchain_var.set(fmt)
+            self.app.launch("train1", "_train1", "selected")
+            args = self.command()
+            self.assertEqual(args["--varjo-swapchain"], fmt)
+            self.assertEqual(args["--postprocess"], "blur-wave-right")
+            self.finish(0)
+        self.app.swapchain_var.set("invalid")
+        self.app.launch("train1", "_train1", "selected")
+        self.assertEqual(ui.subprocess.Popen.call_count, 2)
+        ui.messagebox.showerror.assert_called_once()
+
     def test_setup_uses_only_camera_settings(self):
         for field in ("calibration", "dir", "project", "name"):
             getattr(self.app, field + "_var").set("")
         self.app.launch("Camera setup", mode="camera-setup")
         args = self.command()
         self.assertEqual(args["--mode"], "camera-setup")
+        self.assertNotIn("--varjo-swapchain", args)
         self.assertEqual((args["--left-serial"], args["--right-serial"]), ("111", "222"))
         self.assertEqual(args["--left-json"], str(ui.LEFT_JSON))
         self.assertEqual(args["--right-json"], str(ui.RIGHT_JSON))

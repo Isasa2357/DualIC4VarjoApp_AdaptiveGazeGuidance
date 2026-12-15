@@ -34,6 +34,7 @@ inline std::atomic_bool gCalibrationActive{false};
 inline VarjoXR::XRPlane* gPlane = nullptr;
 
 struct PlanePostProcessRuntimeConfig {
+    bool srgbSwapchain = false;
     StereoPostProcessSettings settings{};
 
     // Total default duration remains 4 seconds:

@@ -184,6 +184,8 @@ inline void ApplyPostProcessWithGuiTransition(VarjoXR::XRPlane& plane)
         0.0f,
         1.0f);
 
+    // Only the gaze effect fades. Keep the current binocular display setting.
+    transitionConfig.settings.decodeSrgb = config.settings.decodeSrgb;
     if (t >= 1.0f) {
         transitionActive = false;
         if (!transitionToApply) {
