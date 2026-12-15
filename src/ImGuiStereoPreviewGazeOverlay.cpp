@@ -604,6 +604,45 @@ void DrawPerformanceGraphs(float graphHeight)
     DrawRateGraph("IMU acquisition", performance.imu, "Samples", nullptr, nullptr, graphHeight);
 }
 
+void DrawVarjoDisplayPanel()
+{
+    auto config = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
+    auto& c = config.settings.displayCorrection;
+    ImGui::TextUnformatted("Varjo display correction");
+    bool changed = ImGui::Checkbox("Enable correction", &c.enabled);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reset values")) {
+        const auto method = c.method;
+        const bool enabled = c.enabled;
+        c = {};
+        c.method = method;
+        c.enabled = enabled;
+        changed = true;
+    }
+    constexpr const char* methods[] = {
+        "Exposure", "Gamma", "Highlight compression", "Contrast", "White level", "Combined"
+    };
+    int index = static_cast<int>(c.method);
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::Combo("##DisplayMethod", &index, methods, IM_ARRAYSIZE(methods))) {
+        c.method = static_cast<DisplayMethod>(index);
+        changed = true;
+    }
+    auto slider = [&](DisplayMethod m, const char* name, float& value, float low, float high) {
+        if (c.method == m || c.method == DisplayMethod::Combined)
+            changed |= ImGui::SliderFloat(name, &value, low, high, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    };
+    slider(DisplayMethod::Exposure, "Exposure EV", c.exposureEv, -3.f, 3.f);
+    slider(DisplayMethod::Gamma, "Exponent", c.gammaExponent, 0.5f, 3.f);
+    slider(DisplayMethod::Highlights, "Threshold", c.threshold, 0.f, 1.f);
+    slider(DisplayMethod::Highlights, "Strength", c.strength, 0.f, 1.f);
+    slider(DisplayMethod::Contrast, "Contrast", c.contrast, 0.f, 2.f);
+    slider(DisplayMethod::WhiteLevel, "White level", c.whiteLevel, 0.f, 1.f);
+    ImGui::TextDisabled("Both eyes / before gaze filter");
+    ImGui::Separator();
+    if (changed) CalibrationRuntimeBridge::SetPostProcessRuntimeConfig(config);
+}
+
 void DrawPostProcessPanel()
 {
     auto config = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
@@ -717,6 +756,8 @@ void DrawPerformancePanel()
 
     ImGui::SameLine();
     ImGui::BeginChild("PostprocessControls", ImVec2(0.0f, 0.0f), true);
+    DrawVarjoDisplayPanel();
+    ImGui::Spacing();
     DrawPostProcessPanel();
     ImGui::EndChild();
 }

@@ -143,15 +143,28 @@ struct alignas(16) FilterConstants {
     std::array<std::uint32_t, 2> reserved{};
 };
 
+struct alignas(16) DisplayConstants {
+    float scale = 1.f;
+    float exponent = 1.f;
+    float contrast = 1.f;
+    float whiteLevel = 1.f;
+    float threshold = 1.f;
+    float knee = 0.f;
+    std::uint32_t active = 0;
+    std::uint32_t padding = 0;
+};
+
 struct alignas(16) ProcessingConstants {
     RectificationConstants rectification;
     BlurWaveConstants wave;
     FilterConstants filter;
+    DisplayConstants display;
 };
 
 static_assert(offsetof(ProcessingConstants, wave) == 64);
 static_assert(offsetof(ProcessingConstants, filter) == 272);
-static_assert(sizeof(ProcessingConstants) == 320);
+static_assert(offsetof(ProcessingConstants, display) == 320);
+static_assert(sizeof(ProcessingConstants) == 352);
 
 float CheckedFloat(double value)
 {
@@ -165,6 +178,31 @@ float CheckedFloat(double value)
 float FiniteOr(float value, float fallback) noexcept
 {
     return std::isfinite(value) ? value : fallback;
+}
+
+DisplayConstants MakeDisplayConstants(const DisplayCorrection& settings)
+{
+    DisplayConstants c{};
+    if (!settings.enabled) return c;
+    const auto use = [&](DisplayMethod method) {
+        return settings.method == method || settings.method == DisplayMethod::Combined;
+    };
+    if (use(DisplayMethod::Exposure))
+        c.scale = std::exp2(std::clamp(FiniteOr(settings.exposureEv, 0.f), -3.f, 3.f));
+    if (use(DisplayMethod::Gamma))
+        c.exponent = std::clamp(FiniteOr(settings.gammaExponent, 1.f), 0.5f, 3.f);
+    if (use(DisplayMethod::Contrast))
+        c.contrast = std::clamp(FiniteOr(settings.contrast, 1.f), 0.f, 2.f);
+    if (use(DisplayMethod::WhiteLevel))
+        c.whiteLevel = std::clamp(FiniteOr(settings.whiteLevel, 1.f), 0.f, 1.f);
+    if (use(DisplayMethod::Highlights)) {
+        c.threshold = std::clamp(FiniteOr(settings.threshold, 0.8f), 0.f, 1.f);
+        const float strength = std::clamp(FiniteOr(settings.strength, 0.f), 0.f, 1.f);
+        if (c.threshold < 1.f) c.knee = 3.f * strength / (1.f - c.threshold);
+    }
+    c.active = c.scale != 1.f || c.exponent != 1.f || c.contrast != 1.f ||
+               c.whiteLevel != 1.f || c.knee != 0.f;
+    return c;
 }
 
 float ModeToFloat(StereoPostProcessMode mode) noexcept
@@ -251,6 +289,14 @@ cbuffer RectificationConstants : register(b0)
     uint filterMode;
     uint rawInput;
     uint2 reserved;
+    float exposureScale;
+    float gammaExponent;
+    float displayContrast;
+    float whiteLevel;
+    float highlightThreshold;
+    float highlightKnee;
+    uint displayActive;
+    uint displayPadding;
 };
 
 cbuffer XRTextureProcessingFrameConstants : register(b1)
@@ -283,7 +329,7 @@ float4 SampleLinear(float2 sourcePixel)
     return lerp(lerp(c00, c10, fraction.x), lerp(c01, c11, fraction.x), fraction.y);
 }
 
-float4 SampleRemappedOutputPixel(float2 destinationPixel)
+float4 ReadVideoPixel(float2 destinationPixel)
 {
     // All callers supply in-bounds integer output pixels.
     if (rawInput != 0) return xrInput.Load(int3(int2(destinationPixel), 0));
@@ -305,6 +351,33 @@ float4 SampleRemappedOutputPixel(float2 destinationPixel)
     }
 
     return SampleLinear(sourcePixel);
+}
+
+// Every tap, including clear ROI pixels and the blur halo, uses this function.
+// Preserve alpha and apply one peak-based gain to avoid shifting highlight hue.
+float4 SampleRemappedOutputPixel(float2 destinationPixel)
+{
+    float4 pixel = ReadVideoPixel(destinationPixel);
+    if (!displayActive) return pixel;
+    float3 rgb = pixel.rgb * exposureScale;
+    if (gammaExponent != 1.0f) rgb = pow(max(rgb, 0.0f), gammaExponent);
+    if (displayContrast != 1.0f)
+        rgb = max(0.0f, (rgb - 0.5f) * displayContrast + 0.5f);
+    if (highlightKnee > 0.0f) {
+        float peak = max(rgb.r, max(rgb.g, rgb.b));
+        if (peak > highlightThreshold) {
+            float d = peak - highlightThreshold;
+            float compressed = highlightThreshold + d / (1.0f + highlightKnee * d);
+            rgb *= compressed / max(peak, 1.0e-8f);
+        }
+    }
+    rgb = saturate(rgb);
+    if (whiteLevel < 1.0f) {
+        // Map peak 1 to the selected white with unit slope near black.
+        float peak = max(rgb.r, max(rgb.g, rgb.b));
+        rgb *= whiteLevel / max(whiteLevel + (1.0f - whiteLevel) * peak, 1.0e-8f);
+    }
+    return float4(rgb, pixel.a);
 }
 
 )hlsl") + kBlurWaveComputeHlsl + kStereoFilterComputeHlsl;
@@ -334,7 +407,7 @@ VarjoXR::TextureProcessingDesc MakeProcessing(
     result.sourceName = "DualIC4Varjo_StereoRectificationPass.hlsl";
     result.outputSize = {outputSize.width, outputSize.height};
     result.userConstants.registerIndex = 0;
-    result.userConstants.set(ProcessingConstants{MakeConstants(inverse, borderRgba), {}, {}});
+    result.userConstants.set(ProcessingConstants{MakeConstants(inverse, borderRgba), {}, {}, {}});
     result.frameConstants.enabled = true;
     result.frameConstants.registerIndex = 1;
 #if defined(_DEBUG)
@@ -375,9 +448,11 @@ void ApplyMaterialPostProcessParams(
         encodedModeAndBlurStrength,
     };
 
+    const auto display = MakeDisplayConstants(settings.displayCorrection);
+    const bool adjustDisplay = display.active != 0;
     auto& processing = material.processing;
     if (processing.hlsl.empty()) {
-        if (mode == 0.0f) return;
+        if (mode == 0.0f && !adjustDisplay) return;
         // VarjoXR resolves a zero output size against the current source texture.
         processing = MakeProcessing(CalibrationHomography{}, {0.f, 0.f, 0.f, 1.f}, {});
         if (material.planePixelShaderHlsl.empty()) plane.setPixelShaderHLSL(eye, kDisplayPixelShader);
@@ -388,7 +463,8 @@ void ApplyMaterialPostProcessParams(
     }
     const bool raw = processing.outputSize == glm::uvec2(0);
     // Keep calibration active with Apply off. A raw eye can bypass compute entirely.
-    processing.enabled = !raw || mode != 0.0f;
+    processing.enabled = !raw || mode != 0.0f || adjustDisplay;
+    std::memcpy(data.data() + offsetof(ProcessingConstants, display), &display, sizeof(display));
     FilterConstants filter{};
     filter.roi = {material.params0.x, material.params0.y, material.params0.z, material.params0.w};
     filter.effect = {settings.outsideBrightness, settings.edgeSoftnessShortAxis01,

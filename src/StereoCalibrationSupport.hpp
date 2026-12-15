@@ -50,7 +50,22 @@ inline constexpr float kDefaultWaveMaxSigmaPercent = 20.f;
 // same pixel-center span and clamp the requested distance to the image.
 double WaveMaxSigmaDistance(float corner, float shortSpan, float percent) noexcept;
 
+enum class DisplayMethod { Exposure, Gamma, Highlights, Contrast, WhiteLevel, Combined };
+
+struct DisplayCorrection {
+    bool enabled = false;
+    DisplayMethod method = DisplayMethod::Highlights;
+    // Mild starting points for comparing each method with the unmodified image.
+    float exposureEv = -0.5f;
+    float gammaExponent = 1.2f;
+    float threshold = 0.8f;
+    float strength = 0.5f;
+    float contrast = 0.9f;
+    float whiteLevel = 0.9f;
+};
+
 struct StereoPostProcessSettings {
+    DisplayCorrection displayCorrection{};
     StereoPostProcessMode mode = StereoPostProcessMode::None;
     bool enabled = false;
     float centerX01 = 0.5f;

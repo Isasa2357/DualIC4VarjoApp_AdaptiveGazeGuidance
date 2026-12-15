@@ -6,6 +6,23 @@ IC4Extで2台のIC4カメラをD3D12テクスチャとして取得し、同期�
 
 カメラの指定は**シリアルIDのみ**です。カメラインデックスやunique nameによるカメラ選択は使用できません。
 
+## Varjo 表示の色調比較
+
+ImGui の **Varjo display correction** で方式を選び、**Enable correction** で元の映像と比較します。起動時はオフです。各方式の値は切り替えても保持され、**Reset values** は全方式の値を下表の試用値に戻します。設定はアプリ終了時に破棄されます。
+
+| 方式 | 試用値 | 効果と無補正の値 |
+|---|---|---|
+| Exposure | −0.5 EV | RGB に 2 の EV 乗を掛ける。0 EV で無補正 |
+| Gamma | 1.2 | RGB に指定した指数を適用。1 より大きいと中間調が暗くなり、1 で無補正 |
+| Highlight compression | Threshold 0.8、Strength 0.5 | RGB 最大成分がしきい値を超えた部分を滑らかに圧縮。Strength 0 で無補正 |
+| Contrast | 0.9 | 0.5 を中心にコントラストを調整。1 で無補正 |
+| White level | 0.9 | 黒付近の傾きを保ち、入力の白を指定値に圧縮。1 で無補正 |
+| Combined | 各方式で設定した値 | Exposure → Gamma → Contrast → Highlight compression → White level の順で適用 |
+
+まず condition を none にして、明るいガーゼの繊維、ピンセットの反射、暗い糸の見え方を比較してください。Combined では全項目が効きます。単独比較には各方式を選んでください。
+
+ステレオ補正後のサンプルに、視線誘導フィルタより先に両眼共通で適用します。片眼モードや Apply オフでも有効です。録画、PC プレビューの映像、デバッグガイド、カメラ設定は変更しません。
+
 ## 依存バージョン
 
 - IC4Ext: v2 shared ReadOnly pipeline、commit `abb4488eeb63a06464a5859e1d488092f7e71789`

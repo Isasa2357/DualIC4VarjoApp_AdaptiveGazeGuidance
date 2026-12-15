@@ -29,7 +29,7 @@ template<class T>
 T ReadConstant(const VarjoXR::XRMaterial& material, std::size_t offset)
 {
     const auto& bytes = material.processing.userConstants.data;
-    Check(bytes.size() == 320 && offset + sizeof(T) <= bytes.size(), "Unexpected b0 layout");
+    Check(bytes.size() == 352 && offset + sizeof(T) <= bytes.size(), "Unexpected b0 layout");
     T result{};
     std::memcpy(&result, bytes.data() + offset, sizeof(T));
     return result;
@@ -173,6 +173,65 @@ void CheckDebugView()
     Check(!mapping.sourceUv(Eye::Right, {0.f, 0.f}), "Invalid projective mapping");
 }
 
+void CheckVarjoDisplay(const StereoCalibrationDocument& doc)
+{
+    VarjoXR::XRPlane plane;
+    auto source = std::make_shared<VarjoXR::XRTexture>(
+        VarjoXR::BackendType::D3D12, 1536, 864, VarjoXR::TextureOwnership::External);
+    plane.setTexture(source);
+    StereoPostProcessSettings s;
+    UpdatePlanePostProcessState(plane, s, 0.f);
+    Check(!plane.material(Eye::Left).processing.enabled, "Expected original raw bypass");
+    auto& c = s.displayCorrection;
+    using Method = DisplayMethod;
+    c.enabled = true;
+    for (auto method : {Method::Exposure, Method::Gamma, Method::Highlights,
+                        Method::Contrast, Method::WhiteLevel, Method::Combined}) {
+        c.method = method;
+        UpdatePlanePostProcessState(plane, s, 0.f);
+        const auto& mat = plane.material(Eye::Right);
+        auto uses = [&](Method m) { return method == Method::Combined || method == m; };
+        Check(ReadConstant<float>(mat, 320) == (uses(Method::Exposure) ? std::exp2(c.exposureEv) : 1.f)
+              && ReadConstant<float>(mat, 324) == (uses(Method::Gamma) ? c.gammaExponent : 1.f)
+              && ReadConstant<float>(mat, 328) == (uses(Method::Contrast) ? c.contrast : 1.f)
+              && ReadConstant<float>(mat, 332) == (uses(Method::WhiteLevel) ? c.whiteLevel : 1.f),
+              "Display method leaked a different adjustment");
+        Check((ReadConstant<float>(mat, 340) > 0.f) == uses(Method::Highlights),
+              "Wrong highlight compression");
+    }
+    c.method = Method::Highlights;
+    c.threshold = 1.f;
+    UpdatePlanePostProcessState(plane, s, 0.f);
+    Check(!plane.material(Eye::Left).processing.enabled, "Neutral knee should bypass");
+    c.threshold = 0.8f;
+    for (bool calibrated : {false, true}) {
+        if (calibrated) ApplyCalibrationToPlane(plane, doc, "test", s);
+        for (auto mode : {Mode::None, Mode::Darken, Mode::Blur, Mode::OutsideBlur, Mode::BlurWave}) {
+            s.mode = mode;
+            s.eyeModes.emplace();
+            (*s.eyeModes)[0] = mode;
+            for (bool apply : {false, true}) {
+                s.enabled = apply;
+                for (bool correct : {true, false, true}) {
+                    s.displayCorrection.enabled = correct;
+                    UpdatePlanePostProcessReveal(plane, s, 0.25f, 4.f);
+                    for (auto eye : {Eye::Left, Eye::Right}) {
+                        const auto& m = plane.material(eye);
+                        const auto selected = apply && eye == Eye::Left ? mode : Mode::None;
+                        Check(m.texture == source, "Replaced shared camera source");
+                        Check(m.processing.enabled == (correct || calibrated || selected != Mode::None),
+                              "Wrong display processing bypass");
+                        Check(ReadConstant<std::uint32_t>(m, 344) == (correct ? 1u : 0u),
+                              "Display correction must follow both eyes independently of Apply");
+                        Check(ReadConstant<std::uint32_t>(m, 304) == static_cast<std::uint32_t>(selected),
+                              "Display switch changed gaze mode");
+                    }
+                }
+            }
+        }
+    }
+}
+
 void Run()
 {
     StereoCalibrationDocument doc;
@@ -188,6 +247,7 @@ void Run()
     auto& profile = doc.profiles["test"];
     profile.leftInverse.rows[2] = -2.;
     profile.rightInverse.rows[2] = 3.;
+    CheckVarjoDisplay(doc);
 
     VarjoXR::XRPlane plane;
     auto source = std::make_shared<VarjoXR::XRTexture>(
