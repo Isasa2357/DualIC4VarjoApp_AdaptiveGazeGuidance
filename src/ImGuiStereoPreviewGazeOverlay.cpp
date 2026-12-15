@@ -1,5 +1,9 @@
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 
 #include "CalibrationRuntimeBridge.hpp"
 #include "EyeTrackerLoadServiceHook.hpp"
@@ -834,9 +838,11 @@ void GazeOverlayRender()
 #define GetContentRegionAvail GazeOverlayGetContentRegionAvail
 #define Render GazeOverlayRender
 #define DestroyWindow DualIC4Varjo::ImGuiGazeOverlay::GazeOverlayDestroyWindow
+#pragma push_macro("CreateWindowW")
+#undef CreateWindowW
 #define CreateWindowW DualIC4Varjo::ImGuiGazeOverlay::GazeOverlayCreateWindowW
 #include "ImGuiStereoPreview.cpp"
-#undef CreateWindowW
+#pragma pop_macro("CreateWindowW")
 #undef DestroyWindow
 #undef Render
 #undef GetContentRegionAvail
