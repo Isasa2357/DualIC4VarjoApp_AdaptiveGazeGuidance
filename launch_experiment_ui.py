@@ -25,6 +25,8 @@ CONDITION_TO_POSTPROCESS = {
     # The application-side mode name is "darken". The experiment condition name
     # shown to the user is "highlight".
     "highlight": "darken",
+    "highlight-left": "highlight-left",
+    "highlight-right": "highlight-right",
     "blur-wave": "blur-wave",
     "blur-left": "blur-left",
     "blur-right": "blur-right",

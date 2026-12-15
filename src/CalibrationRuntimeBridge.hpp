@@ -57,7 +57,10 @@ inline const char* PostProcessModeName(const StereoPostProcessSettings& settings
     case StereoPostProcessMode::OutsideBlur:
         return settings.modeForEye(VarjoXR::Eye::Left) == StereoPostProcessMode::OutsideBlur
             ? "blur-left" : "blur-right";
-    case StereoPostProcessMode::Darken: return "darken";
+    case StereoPostProcessMode::Darken:
+        if (!settings.isMonocular()) return "darken";
+        return settings.modeForEye(VarjoXR::Eye::Left) == StereoPostProcessMode::Darken
+            ? "highlight-left" : "highlight-right";
     case StereoPostProcessMode::Blur: return "blur";
     case StereoPostProcessMode::BlurWave: return "blur-wave";
     case StereoPostProcessMode::None:
@@ -98,6 +101,14 @@ inline StereoPostProcessSettings MakeBlurPostProcessSettings() noexcept
     return settings;
 }
 
+inline void SelectSingleEye(StereoPostProcessSettings& settings, VarjoXR::Eye eye) noexcept
+{
+    VarjoXR::EyeArray<StereoPostProcessMode> modes{};
+    modes[VarjoXR::EyeIndex(eye)] = settings.mode;
+    settings.eyeModes = modes;
+    settings.enabled = false;
+}
+
 inline std::wstring Lowercase(std::wstring value)
 {
     for (wchar_t& ch : value) {
@@ -124,15 +135,16 @@ inline bool ApplyCommandLinePostProcessMode(
         config.settings = MakeDarkenPostProcessSettings();
         return true;
     }
+    if (value == L"highlight-left" || value == L"highlight-right") {
+        config.settings = MakeDarkenPostProcessSettings();
+        SelectSingleEye(config.settings, value == L"highlight-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right);
+        return true;
+    }
     if (value == L"blur-left" || value == L"blur-right") {
         config.settings = StereoPostProcessSettings{};
         config.settings.mode = StereoPostProcessMode::OutsideBlur;
-        config.settings.enabled = false;
         config.settings.edgeSoftnessShortAxis01 = 0.015f;
-        VarjoXR::EyeArray<StereoPostProcessMode> modes{};
-        const auto eye = value == L"blur-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right;
-        modes[VarjoXR::EyeIndex(eye)] = StereoPostProcessMode::OutsideBlur;
-        config.settings.eyeModes = modes;
+        SelectSingleEye(config.settings, value == L"blur-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right);
         return true;
     }
     if (value == L"blur-wave") {
@@ -187,7 +199,7 @@ inline PlanePostProcessRuntimeConfig MakeInitialPostProcessRuntimeConfig()
         config.settings.enabled = false;
         std::cout
             << "[POSTPROCESS] invalid --postprocess value; postprocess disabled\n";
-    } else if (config.settings.mode == StereoPostProcessMode::OutsideBlur) {
+    } else if (config.settings.isMonocular()) {
         std::cout << "[POSTPROCESS] mode=" << PostProcessModeName(config.settings) << " (eye fixed at startup, Apply initially off)\n";
     } else {
         std::cout
@@ -640,7 +652,7 @@ inline CheckerboardCalibrationResult RunHeadlessCheckerboardStereoCalibration(
         << "[CALIB] controls: Q=finish, R=clear observations, Esc=abort\n"
         << "[CALIB] move plane: arrows; resize/distance: Shift+arrows\n"
         << "[CALIB] hide/show Varjo plane: O\n";
-    if (config.settings.mode == StereoPostProcessMode::OutsideBlur) {
+    if (config.settings.isMonocular()) {
         std::cout << "[CALIB] " << PostProcessModeName(config.settings)
                   << ", Apply=" << (config.settings.enabled ? "on" : "off") << '\n';
     } else if (config.settings.enabled && config.settings.hasFilter()) {

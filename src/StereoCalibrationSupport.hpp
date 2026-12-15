@@ -72,6 +72,13 @@ struct StereoPostProcessSettings {
         return eyeModes ? (*eyeModes)[VarjoXR::EyeIndex(eye)] : mode;
     }
 
+    bool isMonocular() const noexcept
+    {
+        const bool left = modeForEye(VarjoXR::Eye::Left) != StereoPostProcessMode::None;
+        const bool right = modeForEye(VarjoXR::Eye::Right) != StereoPostProcessMode::None;
+        return left != right;
+    }
+
     bool hasFilter() const noexcept
     {
         return modeForEye(VarjoXR::Eye::Left) != StereoPostProcessMode::None ||

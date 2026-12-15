@@ -118,7 +118,7 @@ inline void PrintPlaneState(
 inline void ApplyPostProcessWithGuiTransition(VarjoXR::XRPlane& plane)
 {
     const auto config = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
-    if (config.settings.mode == StereoPostProcessMode::OutsideBlur) return;
+    if (config.settings.isMonocular()) return;
 
     using Clock = std::chrono::steady_clock;
 

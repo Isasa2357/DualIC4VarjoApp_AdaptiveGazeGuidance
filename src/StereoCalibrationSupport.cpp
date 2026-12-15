@@ -386,7 +386,9 @@ void ApplyMaterialPostProcessParams(
         mode > 0.0f ? mode + std::clamp(settings.blurStrength01, 0.0f, 1.0f) * 0.1f : 0.0f;
 
     auto& material = plane.material(eye);
-    if (settings.mode == StereoPostProcessMode::OutsideBlur && material.planePixelShaderHlsl.empty()) {
+    if ((settings.mode == StereoPostProcessMode::OutsideBlur ||
+         (settings.mode == StereoPostProcessMode::Darken && settings.isMonocular())) &&
+        material.planePixelShaderHlsl.empty()) {
         // Raw camera display has no calibration pass to install the Plane shader.
         plane.setPixelShaderHLSL(eye, PlanePostProcessPixelShaderHlsl());
     }
