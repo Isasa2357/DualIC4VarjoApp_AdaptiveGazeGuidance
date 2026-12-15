@@ -72,7 +72,7 @@ public:
         }
         if (!additionalSyncOutput_) {
             lastError_ =
-                "raw recorder could not find the post-calibration shared sync output";
+                "raw recorder could not find the shared recording output";
             return false;
         }
 
@@ -209,10 +209,8 @@ private:
 
     void updateAdditionalSyncLocked()
     {
-        // The first two logical outputs are always Varjo and ImGui. During
-        // calibration the third is temporary and is removed before recording
-        // starts. At RenderedFrameMetadataLogger::start(), the active third
-        // output is therefore the post-calibration raw-recording path.
+        // Varjo and ImGui are first. Only record mode starts the logger,
+        // so the third output at logger startup always feeds raw recording.
         additionalSyncOutput_ = activeSyncs_.size() > 2
             ? activeSyncs_.back().output
             : nullptr;

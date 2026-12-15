@@ -3,9 +3,9 @@
 #include "StereoCalibrationSupport.hpp"
 #include "IC4ExtV2SharedPipeline.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 
 namespace DualIC4Varjo {
@@ -31,6 +31,6 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
     IC4Ext::D3D12SyncedFrameQueue& inputQueue,
     const IC4Ext::D3D12BackendContext& backend,
     const CheckerboardCalibrationOptions& options,
-    const std::optional<StereoCalibrationDocument>& initialDocument = std::nullopt);
+    const std::atomic<bool>* stopRequested = nullptr);
 
 } // namespace DualIC4Varjo

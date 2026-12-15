@@ -1,4 +1,7 @@
 #include "CheckerboardStereoCalibration.hpp"
+#include "PreCalibrationDisplayCalibration.hpp"
+#include "GuiControlBridge.hpp"
+#include "GracefulShutdownIntegration.hpp"
 #include "ExperimentOutput.hpp"
 #include "EyeTrackerLoadServiceHook.hpp"
 #include "GazeOnCameraFrameService.hpp"
@@ -13,17 +16,13 @@
 #include "ApplicationMainPlaneControl.cpp"
 #undef main
 
-#include <condition_variable>
-#include <mutex>
-
 namespace DualIC4Varjo::RealtimeApp {
 namespace {
 
 struct ParsedArguments {
     std::vector<std::string> appArguments;
-    bool calibrationSpecified = false;
-    bool calibrationDash = false;
     std::filesystem::path calibrationPath;
+    std::string profile;
     CheckerboardCalibrationOptions checkerboard;
 };
 
@@ -71,13 +70,19 @@ ParsedArguments ParseRealtimeArguments(int argc, char** argv)
     for (int index = 1; index < argc; ++index) {
         const std::string option = argv[index] ? argv[index] : "";
         if (option == "--calib") {
-            if (result.calibrationSpecified) {
+            if (!result.calibrationPath.empty()) {
                 throw std::invalid_argument("--calib may be specified only once");
             }
-            const std::string value = requireValue(index, option);
-            result.calibrationSpecified = true;
-            result.calibrationDash = value == "-";
-            if (!result.calibrationDash) result.calibrationPath = value;
+            result.calibrationPath = requireValue(index, option);
+            if (result.calibrationPath.empty() || result.calibrationPath == "-") {
+                throw std::invalid_argument("--calib requires an explicit JSON path in both modes");
+            }
+        } else if (option == "--calib-profile") {
+            if (!result.profile.empty()) {
+                throw std::invalid_argument("--calib-profile may be specified only once");
+            }
+            result.profile = requireValue(index, option);
+            if (result.profile.empty()) throw std::invalid_argument("empty --calib-profile");
         } else if (option == "--calib-board-cols") {
             result.checkerboard.innerCornersColumns =
                 ParseInt(requireValue(index, option), option.c_str());
@@ -86,8 +91,8 @@ ParsedArguments ParseRealtimeArguments(int argc, char** argv)
                 ParseInt(requireValue(index, option), option.c_str());
         } else if (option == "--calib-min-samples") {
             const int value = ParseInt(requireValue(index, option), option.c_str());
-            if (value < 3) {
-                throw std::invalid_argument("--calib-min-samples must be at least 3");
+            if (value < 3 || value > 30) {
+                throw std::invalid_argument("--calib-min-samples must be between 3 and 30");
             }
             result.checkerboard.minimumSamplePairs =
                 static_cast<std::size_t>(value);
@@ -115,8 +120,10 @@ std::vector<char*> MutableArguments(std::vector<std::string>& values)
 void PrintRealtimeUsage(std::ostream& output)
 {
     output
-        << "\nRealtime checkerboard calibration:\n"
-        << "  --calib PATH|-                    Existing/new JSON, or '-' for experiment folder\n"
+        << "\nStereo alignment:\n"
+        << "  --calib PATH                      Required. Output in calibration, input in record\n"
+        << "  --calib-profile NAME              Record only. Default: JSON default_profile\n"
+        << "  Calibration: Q saves and exits, R resets, Esc cancels. No experiment recording.\n"
         << "  --calib-board-cols N              Inner corners horizontally (default 9)\n"
         << "  --calib-board-rows N              Inner corners vertically (default 6)\n"
         << "  --calib-min-samples N             Required stereo pairs (default 12)\n"
@@ -124,17 +131,18 @@ void PrintRealtimeUsage(std::ostream& output)
         << "  --calib-min-motion-px N           Required checkerboard motion (default 20)\n";
 }
 
-int PromptExistingCalibration(const std::filesystem::path& path)
-{
-    const std::wstring message =
-        L"Existing calibration JSON was found:\n\n" + path.wstring() +
-        L"\n\nRun OpenCV checkerboard stereo calibration now?";
-    return MessageBoxW(
-        nullptr,
-        message.c_str(),
-        L"Realtime stereo calibration",
-        MB_YESNOCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND);
-}
+// A startup or shutdown failure must not destroy a still-joinable thread.
+struct StopAndJoin {
+    std::thread& worker;
+    std::atomic<bool>& stop;
+    ~StopAndJoin()
+    {
+        if (worker.joinable()) {
+            stop.store(true, std::memory_order_release);
+            worker.join();
+        }
+    }
+};
 
 void ReorderOutputWithVarjoLast(
     IC4Ext::D3D12CameraCaptureThread& camera,
@@ -201,36 +209,38 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    ExperimentOutputLayout outputLayout;
+    const bool calibrating = config.mode == RunMode::Calibration;
+    std::optional<StereoCalibrationDocument> savedCalibration;
     try {
-        outputLayout = ReserveExperimentOutputLayout(
-            config.outputBaseDirectory,
-            config.projectName,
-            config.metadataCsv);
-    } catch (const std::exception& exception) {
-        std::cerr << "Output setup failed: " << exception.what() << '\n';
-        return 1;
-    }
-    config.metadataCsv = outputLayout.renderedFramesCsv;
-
-    std::optional<std::filesystem::path> calibrationPath;
-    bool existingCalibration = false;
-    if (parsed.calibrationSpecified) {
-        if (parsed.calibrationDash) {
-            calibrationPath = outputLayout.directory /
-                (outputLayout.resolvedProjectName + "_stereo_calibration.json");
-        } else {
-            calibrationPath = std::filesystem::absolute(parsed.calibrationPath);
-            existingCalibration =
-                std::filesystem::is_regular_file(*calibrationPath);
+        if (parsed.calibrationPath.empty()) {
+            throw std::invalid_argument("Specify --calib PATH for the stereo calibration JSON");
         }
+        parsed.calibrationPath = std::filesystem::absolute(parsed.calibrationPath);
+        if (calibrating) {
+            if (!parsed.profile.empty()) {
+                throw std::invalid_argument("--calib-profile is only used in record mode");
+            }
+            if (std::filesystem::is_directory(parsed.calibrationPath)) {
+                throw std::invalid_argument("--calib must name a JSON file, not a directory");
+            }
+            for (const auto& input : {config.left.stateJson, config.right.stateJson}) {
+                if (!input.empty() && std::filesystem::exists(input) &&
+                    std::filesystem::exists(parsed.calibrationPath) &&
+                    std::filesystem::equivalent(input, parsed.calibrationPath)) {
+                    throw std::invalid_argument("--calib cannot overwrite camera configuration");
+                }
+            }
+            std::cout << "[MODE] calibration, output=" << parsed.calibrationPath.string()
+                      << " (no experiment recording)\n";
+        } else {
+            savedCalibration = LoadRecordingCalibration(parsed.calibrationPath, parsed.profile);
+            std::cout << "[MODE] record, input=" << parsed.calibrationPath.string()
+                      << ", profile=" << savedCalibration->defaultProfile << '\n';
+        }
+    } catch (const std::exception& exception) {
+        std::cerr << "[CALIB] " << exception.what() << '\n';
+        return 2;
     }
-
-    std::cout
-        << "[OUTPUT] requested project : " << outputLayout.requestedProjectName << '\n'
-        << "[OUTPUT] resolved project  : " << outputLayout.resolvedProjectName << '\n'
-        << "[OUTPUT] directory         : " << outputLayout.directory.string() << '\n'
-        << "[LIFECYCLE] initial SyncThreads: Varjo + ImGui (2)\n";
 
     RenderedFrameMetadataLogger logger;
     std::shared_ptr<D3D12CoreLib::D3D12Core> core;
@@ -405,11 +415,45 @@ int main(int argc, char** argv)
         };
         applySet(currentSet);
 
+        // The first synchronized pair supplies the actual input geometry.
+        // Resolve correction once before the first render or any experiment IO.
+        ActiveCalibrationInfo renderCalibrationInfo;
+        ExperimentOutputLayout outputLayout;
+        if (savedCalibration) {
+            const auto& document = *savedCalibration;
+            ValidateCalibrationInputGeometry(document, inputWidth, inputHeight);
+            ApplyCalibrationToPlane(plane, document, document.defaultProfile);
+            UpdatePlaneAspectFromCalibration(plane, document);
+            renderCalibrationInfo = {"json", document.defaultProfile, 1};
+
+            outputLayout = ReserveExperimentOutputLayout(
+                config.outputBaseDirectory, config.projectName, config.metadataCsv);
+            config.metadataCsv = outputLayout.renderedFramesCsv;
+            std::cout << "[OUTPUT] directory: " << outputLayout.directory.string() << '\n';
+        }
+
+        // The third shared output has exactly one consumer for this process.
+        auto modeInput = std::make_shared<IC4Ext::D3D12IndexedFrameQueue>(
+            MakeQueueOptions(config.inputQueueSize));
+        auto modeOutput = std::make_shared<IC4Ext::D3D12SyncedFrameQueue>(
+            MakeQueueOptions(calibrating ? 4 : 1));
+        ReorderOutputWithVarjoLast(leftCamera, 0, varjoInput, modeInput);
+        ReorderOutputWithVarjoLast(rightCamera, 1, varjoInput, modeInput);
+        IC4Ext::D3D12FrameSyncThread modeSync(modeInput, modeOutput, syncOptions);
+        if (!modeSync.start()) {
+            throw std::runtime_error("shared output registration failed: " +
+                modeSync.lastError().message);
+        }
+        std::cout << "[LIFECYCLE] outputs: Varjo + ImGui + "
+                  << (calibrating ? "checkerboard" : "raw recording") << '\n';
+
         ImGuiStereoPreviewConfig previewConfig;
         previewConfig.windowWidth = config.pcPreviewWidth;
         previewConfig.windowHeight = config.pcPreviewHeight;
         previewConfig.vsync = config.pcPreviewVsync;
-        previewConfig.windowTitle = "Dual IC4 raw stereo preview";
+        previewConfig.windowTitle = calibrating
+            ? "Dual IC4 - Calibration (Q: save, R: reset, Esc: cancel)"
+            : "Dual IC4 - Recording";
         pcPreview = std::make_unique<ImGuiStereoPreview>(
             core,
             imguiOutput,
@@ -419,12 +463,7 @@ int main(int argc, char** argv)
                 "PC ImGui preview failed: " + pcPreview->lastError());
         }
 
-        std::mutex calibrationMutex;
-        std::optional<StereoCalibrationDocument> pendingCalibration;
-        std::uint64_t pendingCalibrationRevision = 0;
-        std::atomic<std::uint64_t> appliedCalibrationRevision{0};
         std::atomic<bool> loggingEnabled{false};
-        ActiveCalibrationInfo renderCalibrationInfo;
         std::atomic<bool> renderRunning{true};
         std::exception_ptr renderException;
         std::uint64_t renderRowIndex = 0;
@@ -440,7 +479,6 @@ int main(int argc, char** argv)
             std::cout << "[THREAD] Varjo render thread id="
                       << GetCurrentThreadId() << '\n';
             ArrowKeyEdgeTracker planeKeys;
-            std::uint64_t locallyAppliedRevision = 0;
             try {
                 while (!gStopRequested.load(std::memory_order_acquire)) {
                     bool frameBegun = false;
@@ -454,35 +492,6 @@ int main(int argc, char** argv)
                                     std::move(*latest));
                             applySet(currentSet);
                             newFrameFromQueue = true;
-                        }
-
-                        {
-                            std::lock_guard<std::mutex> lock(calibrationMutex);
-                            if (pendingCalibration &&
-                                pendingCalibrationRevision != locallyAppliedRevision) {
-                                ValidateCalibrationInputGeometry(
-                                    *pendingCalibration,
-                                    inputWidth,
-                                    inputHeight);
-                                ApplyCalibrationToPlane(
-                                    plane,
-                                    *pendingCalibration,
-                                    pendingCalibration->defaultProfile);
-                                UpdatePlaneAspectFromCalibration(
-                                    plane,
-                                    *pendingCalibration);
-                                locallyAppliedRevision = pendingCalibrationRevision;
-                                renderCalibrationInfo.source = "json";
-                                renderCalibrationInfo.profile =
-                                    pendingCalibration->defaultProfile;
-                                renderCalibrationInfo.revision = locallyAppliedRevision;
-                                appliedCalibrationRevision.store(
-                                    locallyAppliedRevision,
-                                    std::memory_order_release);
-                                std::cout
-                                    << "[CALIB] applied to Varjo plane: "
-                                    << renderCalibrationInfo.profile << '\n';
-                            }
                         }
 
                         PlaneKeyboardUpdate planeUpdate;
@@ -589,156 +598,57 @@ int main(int argc, char** argv)
                 }
             } catch (...) {
                 renderException = std::current_exception();
+                if (calibrating) GuiControlBridge::RequestApplicationExit();
                 gStopRequested.store(true, std::memory_order_release);
             }
             renderRunning.store(false, std::memory_order_release);
         });
 
-        // Let raw Varjo and ImGui views become visible before asking.
-        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        StopAndJoin renderGuard{renderThread, gStopRequested};
 
-        bool runCalibration = false;
-        std::optional<StereoCalibrationDocument> selectedCalibration;
-        if (parsed.calibrationSpecified) {
-            if (existingCalibration) {
-                const int answer = PromptExistingCalibration(*calibrationPath);
-                if (answer == IDCANCEL) {
-                    gStopRequested.store(true, std::memory_order_release);
-                } else if (answer == IDYES) {
-                    runCalibration = true;
-                    selectedCalibration = LoadStereoCalibrationJson(*calibrationPath);
-                } else {
-                    selectedCalibration = LoadStereoCalibrationJson(*calibrationPath);
-                }
-            } else {
-                runCalibration = true;
-            }
-        }
-
-        if (gStopRequested.load(std::memory_order_acquire)) {
-            if (renderThread.joinable()) renderThread.join();
+        auto stopPreviewAndCapture = [&] {
             pcPreview->stopAndJoin();
+            displayRing.waitIdle();
             leftCamera.stopAndJoin();
             rightCamera.stopAndJoin();
+            modeInput->close();
+            modeOutput->close();
+            modeSync.stopAndJoin();
+            varjoInput->close();
+            imguiInput->close();
+            varjoOutput->close();
+            imguiOutput->close();
             varjoSync.stopAndJoin();
             imguiSync.stopAndJoin();
+        };
+
+        if (calibrating) {
+            const auto result = GracefulShutdownIntegration::RunCalibration(
+                *modeOutput, captureBackend, parsed.checkerboard);
+            // Programmatic preview shutdown also publishes a GUI exit request.
+            // Sample user cancellation before closing the preview ourselves.
+            const bool cancelled = result.aborted || GuiControlBridge::ApplicationExitRequested();
+            gStopRequested.store(true, std::memory_order_release);
+            renderThread.join();
+            logger.stop(); // also releases the coordinated Plane/VST mask
+            stopPreviewAndCapture();
+            if (renderException) std::rethrow_exception(renderException);
+            pcPreview->rethrowWorkerExceptionIfAny();
+            if (cancelled) {
+                std::cout << "[CALIB] cancelled, existing JSON left unchanged\n";
+                return 3;
+            }
+            if (!result.ok) {
+                throw std::runtime_error("checkerboard calibration failed: " + result.error);
+            }
+            SaveStereoCalibrationJson(parsed.calibrationPath, result.document);
+            std::cout << "[CALIB] saved " << result.capturedSamplePairs
+                      << " samples, avg vertical error " << result.averageEpipolarErrorPixels
+                      << " px: " << parsed.calibrationPath.string() << '\n';
             return 0;
         }
 
-        if (runCalibration) {
-            auto calibrationInput =
-                std::make_shared<IC4Ext::D3D12IndexedFrameQueue>(
-                    MakeQueueOptions(config.inputQueueSize));
-            auto calibrationOutput =
-                std::make_shared<IC4Ext::D3D12SyncedFrameQueue>(
-                    MakeQueueOptions(4));
-
-            ReorderOutputWithVarjoLast(
-                leftCamera, 0, varjoInput, calibrationInput);
-            ReorderOutputWithVarjoLast(
-                rightCamera, 1, varjoInput, calibrationInput);
-
-            IC4Ext::D3D12FrameSyncThread calibrationSync(
-                calibrationInput,
-                calibrationOutput,
-                syncOptions);
-            if (!calibrationSync.start()) {
-                throw std::runtime_error(
-                    "calibration FrameSyncThread failed: " +
-                    calibrationSync.lastError().message);
-            }
-            std::cout
-                << "[LIFECYCLE] calibration SyncThread added (total 3)\n";
-
-            CheckerboardCalibrationResult calibrationResult =
-                RunCheckerboardStereoCalibration(
-                    *calibrationOutput,
-                    captureBackend,
-                    parsed.checkerboard,
-                    selectedCalibration);
-
-            leftCamera.removeOutputQueue(0, calibrationInput);
-            rightCamera.removeOutputQueue(1, calibrationInput);
-            calibrationInput->close();
-            calibrationOutput->close();
-            calibrationSync.stopAndJoin();
-            std::cout
-                << "[LIFECYCLE] calibration SyncThread removed (total 2)\n";
-
-            if (calibrationResult.aborted) {
-                gStopRequested.store(true, std::memory_order_release);
-            } else if (!calibrationResult.ok) {
-                throw std::runtime_error(
-                    "checkerboard calibration failed: " +
-                    calibrationResult.error);
-            } else {
-                selectedCalibration = calibrationResult.document;
-                SaveStereoCalibrationJson(*calibrationPath, *selectedCalibration);
-                std::cout
-                    << "[CALIB] saved " << calibrationResult.capturedSamplePairs
-                    << " samples, avg vertical error "
-                    << calibrationResult.averageEpipolarErrorPixels
-                    << " px: " << calibrationPath->string() << '\n';
-            }
-        }
-
-        if (gStopRequested.load(std::memory_order_acquire)) {
-            if (renderThread.joinable()) renderThread.join();
-            pcPreview->stopAndJoin();
-            leftCamera.stopAndJoin();
-            rightCamera.stopAndJoin();
-            varjoSync.stopAndJoin();
-            imguiSync.stopAndJoin();
-            return 0;
-        }
-
-        if (selectedCalibration) {
-            std::uint64_t revision = 0;
-            {
-                std::lock_guard<std::mutex> lock(calibrationMutex);
-                pendingCalibration = *selectedCalibration;
-                revision = ++pendingCalibrationRevision;
-            }
-            const auto deadline = std::chrono::steady_clock::now() +
-                std::chrono::seconds(5);
-            while (appliedCalibrationRevision.load(
-                       std::memory_order_acquire) < revision &&
-                   std::chrono::steady_clock::now() < deadline) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-            if (appliedCalibrationRevision.load(
-                    std::memory_order_acquire) < revision) {
-                throw std::runtime_error(
-                    "timed out applying calibration to Varjo plane");
-            }
-            config.calibrationJson = calibrationPath;
-        }
-
-        // Calibration has ended. Add the unused discard pipeline now.
-        auto discardInput =
-            std::make_shared<IC4Ext::D3D12IndexedFrameQueue>(
-                MakeQueueOptions(config.inputQueueSize));
-        auto discardOutput =
-            std::make_shared<IC4Ext::D3D12SyncedFrameQueue>(
-                MakeQueueOptions(1));
-        ReorderOutputWithVarjoLast(
-            leftCamera, 0, varjoInput, discardInput);
-        ReorderOutputWithVarjoLast(
-            rightCamera, 1, varjoInput, discardInput);
-        IC4Ext::D3D12FrameSyncThread discardSync(
-            discardInput,
-            discardOutput,
-            syncOptions);
-        if (!discardSync.start()) {
-            throw std::runtime_error(
-                "discard FrameSyncThread failed: " +
-                discardSync.lastError().message);
-        }
-        std::cout
-            << "[LIFECYCLE] discard SyncThread created after calibration "
-            << "(Varjo + ImGui + discard = 3)\n";
-
-        // All logging and Varjo services begin only after calibration is complete.
+        // Only recording reaches the logger and experiment services.
         ImuLoadServiceHook::configure(argc, argv);
         VstLoadServiceHook::configure(argc, argv);
         EyeTrackerLoadServiceHook::configure(argc, argv);
@@ -746,7 +656,7 @@ int main(int argc, char** argv)
             (outputLayout.resolvedProjectName + "_gaze_on_camera_frame.csv");
         if (!GazeOnCameraFrameHook::configure(
                 gazeCameraPath,
-                config.calibrationJson)) {
+                &savedCalibration.value())) {
             throw std::runtime_error(
                 "gaze-on-camera-frame service failed: " +
                 GazeOnCameraFrameHook::lastError());
@@ -786,9 +696,10 @@ int main(int argc, char** argv)
             }
         });
 
+        StopAndJoin gazeGuard{gazeBridge, gazeBridgeStop};
         loggingEnabled.store(true, std::memory_order_release);
         std::cout
-            << "[RUN] calibration complete; CSV and VST recording started\n";
+            << "[RUN] CSV and raw stereo recording started\n";
         const auto runtimeStart = std::chrono::steady_clock::now();
 
         while (renderRunning.load(std::memory_order_acquire) &&
@@ -823,23 +734,11 @@ int main(int argc, char** argv)
         keyInputService.stop();
         logger.stop();
 
-        pcPreview->stopAndJoin();
-        displayRing.waitIdle();
-        leftCamera.stopAndJoin();
-        rightCamera.stopAndJoin();
-        discardInput->close();
-        discardOutput->close();
-        discardSync.stopAndJoin();
-        varjoInput->close();
-        imguiInput->close();
-        varjoOutput->close();
-        imguiOutput->close();
-        varjoSync.stopAndJoin();
-        imguiSync.stopAndJoin();
+        stopPreviewAndCapture();
 
         PrintOneSyncStats("varjo", varjoSync, *varjoOutput);
         PrintOneSyncStats("imgui", imguiSync, *imguiOutput);
-        PrintOneSyncStats("discard", discardSync, *discardOutput);
+        PrintOneSyncStats("record", modeSync, *modeOutput);
 
         if (renderException) std::rethrow_exception(renderException);
 

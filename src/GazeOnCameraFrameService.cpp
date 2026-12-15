@@ -429,11 +429,11 @@ std::string gFinalError;
 struct GazeOnCameraFrameService::Impl {
     explicit Impl(
         std::filesystem::path path,
-        std::optional<std::filesystem::path> calibrationPath)
+        const StereoCalibrationDocument* savedCalibration)
         : outputPath(std::move(path))
     {
-        if (calibrationPath) {
-            const auto document = LoadStereoCalibrationJson(*calibrationPath);
+        if (savedCalibration) {
+            const auto& document = *savedCalibration;
             const auto& profile = document.profile(document.defaultProfile);
             calibration.enabled = true;
             calibration.sourceSize = document.sourceSize;
@@ -586,9 +586,8 @@ struct GazeOnCameraFrameService::Impl {
 
 GazeOnCameraFrameService::GazeOnCameraFrameService(
     std::filesystem::path outputPath,
-    std::optional<std::filesystem::path> calibrationJson)
-    : impl_(std::make_unique<Impl>(
-        std::move(outputPath), std::move(calibrationJson)))
+    const StereoCalibrationDocument* calibration)
+    : impl_(std::make_unique<Impl>(std::move(outputPath), calibration))
 {
 }
 
@@ -713,10 +712,26 @@ bool GazeOnCameraFrameHook::configure(
     const std::filesystem::path& outputPath,
     const std::optional<std::filesystem::path>& calibrationJson)
 {
+    if (!calibrationJson) return configure(outputPath, nullptr);
+    try {
+        const auto document = LoadStereoCalibrationJson(*calibrationJson);
+        return configure(outputPath, &document);
+    } catch (const std::exception& exception) {
+        std::lock_guard<std::mutex> lock(gHookMutex);
+        gFinalError = exception.what();
+        return false;
+    }
+}
+
+bool GazeOnCameraFrameHook::configure(
+    const std::filesystem::path& outputPath,
+    const StereoCalibrationDocument* calibration)
+{
     stop();
     try {
+        // Impl copies the transforms synchronously, before starting its worker.
         auto service = std::make_unique<GazeOnCameraFrameService>(
-            outputPath, calibrationJson);
+            outputPath, calibration);
         if (!service->start()) {
             gFinalError = service->lastError();
             return false;

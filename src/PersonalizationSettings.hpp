@@ -175,7 +175,7 @@ inline bool LoadIntoConfig(AppConfig& config, std::string& error)
     } else {
         std::cout
             << "[PERSONALIZATION] " << path.string()
-            << " not found; current defaults will be saved on exit\n";
+            << " not found; using defaults\n";
     }
 
     return true;

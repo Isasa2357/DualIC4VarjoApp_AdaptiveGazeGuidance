@@ -21,6 +21,8 @@
 
 namespace DualIC4Varjo {
 
+struct StereoCalibrationDocument;
+
 struct GazeCameraPlaneSnapshot {
     float x = 0.0f;
     float y = 0.0f;
@@ -38,7 +40,7 @@ class GazeOnCameraFrameService {
 public:
     GazeOnCameraFrameService(
         std::filesystem::path outputPath,
-        std::optional<std::filesystem::path> calibrationJson);
+        const StereoCalibrationDocument* calibration);
     ~GazeOnCameraFrameService();
 
     GazeOnCameraFrameService(const GazeOnCameraFrameService&) = delete;
@@ -71,6 +73,9 @@ public:
     static bool configure(
         const std::filesystem::path& outputPath,
         const std::optional<std::filesystem::path>& calibrationJson);
+    static bool configure(
+        const std::filesystem::path& outputPath,
+        const StereoCalibrationDocument* calibration);
     static void submitFrameInfo(
         const VarjoFrameInfoSnapshot& snapshot,
         const GazeCameraPlaneSnapshot& plane,

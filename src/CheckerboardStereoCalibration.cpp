@@ -19,7 +19,6 @@
 #include <iostream>
 #include <limits>
 #include <map>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -694,7 +693,7 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
     IC4Ext::D3D12SyncedFrameQueue& inputQueue,
     const IC4Ext::D3D12BackendContext& backend,
     const CheckerboardCalibrationOptions& options,
-    const std::optional<StereoCalibrationDocument>& initialDocument)
+    const std::atomic<bool>* stopRequested)
 {
     CheckerboardCalibrationResult result;
     try {
@@ -702,9 +701,9 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
             throw std::invalid_argument(
                 "checkerboard inner-corner dimensions must be greater than one");
         }
-        if (options.minimumSamplePairs < 3) {
+        if (options.minimumSamplePairs < 3 || options.minimumSamplePairs > kMaximumObservationCount) {
             throw std::invalid_argument(
-                "checkerboard minimum observation count must be at least three");
+                "checkerboard minimum observation count must be between 3 and 30");
         }
 
         IC4Ext::D3D12FrameReadback leftReadback;
@@ -730,6 +729,10 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
         cv::namedWindow(windowName, cv::WINDOW_NORMAL);
 
         for (;;) {
+            if (stopRequested && stopRequested->load(std::memory_order_acquire)) {
+                result.aborted = true;
+                break;
+            }
             auto set = inputQueue.waitPopLatestFor(std::chrono::milliseconds(100));
             if (!set) {
                 const int key = cv::waitKey(1) & 0xff;
@@ -876,25 +879,9 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
             throw std::runtime_error("affine_vertical calibration was not estimated");
         }
 
-        StereoCalibrationDocument document = initialDocument
-            ? *initialDocument
-            : MakeEmptyDocument(
-                static_cast<std::uint32_t>(imageSize.width),
-                static_cast<std::uint32_t>(imageSize.height));
-        document.format = "vdca.stereo_rectification";
-        document.version = 1;
-        document.defaultProfile = kDefaultProfile;
-        document.sourceSize = {
+        auto document = MakeEmptyDocument(
             static_cast<std::uint32_t>(imageSize.width),
-            static_cast<std::uint32_t>(imageSize.height)};
-        document.calibrationInputSize = document.sourceSize;
-        document.rectifiedOutputSize = document.sourceSize;
-        document.resizeMode = "none";
-        document.rightOrder = kRightOrder;
-        document.samplingFilter = "linear";
-        document.borderMode = "constant";
-        document.borderRgba = {0.0f, 0.0f, 0.0f, 1.0f};
-        document.profiles.clear();
+            static_cast<std::uint32_t>(imageSize.height));
 
         for (const auto& [name, estimate] : profiles) {
             CalibrationProfile profile;

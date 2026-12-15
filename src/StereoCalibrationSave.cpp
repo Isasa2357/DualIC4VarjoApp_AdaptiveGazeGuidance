@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -94,15 +95,24 @@ void SaveStereoCalibrationJson(
         }
     }
 
-    std::ofstream stream(path, std::ios::out | std::ios::trunc);
-    if (!stream) {
-        throw std::runtime_error(
-            "failed to open calibration JSON for writing: " + path.string());
-    }
-    stream << root.dump(2) << '\n';
-    if (!stream) {
-        throw std::runtime_error(
-            "failed to write calibration JSON: " + path.string());
+    // Commit a complete, readable document in the destination directory.
+    // Neither an interrupted write nor a failed rename truncates the old JSON.
+    auto temporary = path;
+    temporary += ".tmp-" + std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    try {
+        std::ofstream stream(temporary, std::ios::out | std::ios::trunc);
+        stream << root.dump(2) << '\n';
+        stream.close();
+        if (!stream) {
+            throw std::runtime_error(
+                "failed to write calibration JSON: " + temporary.string());
+        }
+        LoadStereoCalibrationJson(temporary);
+        std::filesystem::rename(temporary, path);
+    } catch (...) {
+        std::filesystem::remove(temporary, error);
+        throw;
     }
 }
 

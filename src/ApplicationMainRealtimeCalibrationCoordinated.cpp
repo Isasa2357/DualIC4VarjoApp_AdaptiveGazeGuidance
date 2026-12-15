@@ -28,7 +28,6 @@
 #include "GuiPlaneControlIntegration.hpp"
 #include "KeyboardLockIntegration.hpp"
 #include "PersonalizationSettings.hpp"
-#include "PreCalibrationDisplayCalibration.hpp"
 #include "PostProcessDefaultOverrides.hpp"
 
 // The included application defines these macros itself. Undefine them here to
@@ -78,14 +77,13 @@
         session->shared(), core->GetDirectCommandQueue())
 
 // The render-token replacement applies GUI/keyboard input on the Varjo render
-// thread, applies an existing --calib JSON before the checkerboard prompt/phase,
+// thread after startup calibration has been resolved,
 // synchronizes the VarjoXR helper Planes for the next rendered frame,
 // starts/updates the VST blur+darken mask from the same Plane projection,
 // publishes camera counters, captures personalization state, and applies shutdown
 // Plane transparency.
 #define render() render(); \
     DualIC4Varjo::PostProcessDefaultOverrides::ApplyOnce(); \
-    DualIC4Varjo::PreCalibrationDisplayCalibration::ApplyIfAvailable(plane); \
     DualIC4Varjo::GuiPerformanceStats::SubmitCameraReadFrames( \
         leftCamera.stats().readFrames, rightCamera.stats().readFrames); \
     DualIC4Varjo::GuiPlaneControlIntegration::ApplyPlaneInputAfterRender(plane); \
@@ -96,16 +94,8 @@
         plane, d3dBackend.frameInfoSnapshot()); \
     DualIC4Varjo::FadeOutPostProcessIntegration::ApplyPlaneFadeVisibility(plane)
 
-// GUI close/Ctrl+C can occur while OpenCV calibration owns the main thread.
-// This wrapper aborts that loop and waits for the VST fade before returning to
-// the caller, which may then set gStopRequested and perform normal cleanup.
-#define RunCheckerboardStereoCalibration(inputQueue, backend, options, initialDocument) \
-    DualIC4Varjo::GracefulShutdownIntegration::RunHeadlessCheckerboardStereoCalibration( \
-        inputQueue, backend, options, initialDocument)
-
 #include "ApplicationMainRealtimeCalibration.cpp"
 
-#undef RunCheckerboardStereoCalibration
 #undef render
 #undef createPlane
 #undef GetAsyncKeyState

@@ -176,6 +176,7 @@ bool ParseArguments(
         return false;
     };
 
+    bool modeSpecified = false;
     for (int i = 1; i < argc; ++i) {
         const std::string option = argv[i] ? argv[i] : "";
         if (option == "--name") {
@@ -194,7 +195,14 @@ bool ParseArguments(
         if (!raw) return false;
         const std::string value = raw;
 
-        if (option == "--left-serial") {
+        if (option == "--mode") {
+            if (modeSpecified || (value != "record" && value != "calibration")) {
+                error = "Specify --mode record or --mode calibration only once";
+                return false;
+            }
+            modeSpecified = true;
+            config.mode = value == "record" ? RunMode::Record : RunMode::Calibration;
+        } else if (option == "--left-serial") {
             config.left.selector.serial = value;
         } else if (option == "--right-serial") {
             config.right.selector.serial = value;
@@ -367,11 +375,12 @@ bool ParseArguments(
     config.left.selector.uniqueName.clear();
     config.right.selector.uniqueName.clear();
 
-    if (config.outputBaseDirectory.empty() || config.projectName.empty()) {
-        error = "--dir and --project are required";
+    if (config.mode == RunMode::Record &&
+        (config.outputBaseDirectory.empty() || config.projectName.empty())) {
+        error = "--dir and --project are required in record mode";
         return false;
     }
-    if (!IsSingleFolderName(config.projectName)) {
+    if (config.mode == RunMode::Record && !IsSingleFolderName(config.projectName)) {
         error = "--project must be a single folder name, not a path";
         return false;
     }
@@ -413,7 +422,7 @@ bool ParseArguments(
     if (config.metadataCsv.empty()) {
         config.metadataCsv = MakeDefaultMetadataPath();
     }
-    PersonalizationSettings::EnableAutoSave();
+    if (config.mode == RunMode::Record) PersonalizationSettings::EnableAutoSave();
     return true;
 }
 
@@ -421,7 +430,8 @@ void PrintUsage(std::ostream& out)
 {
     out <<
         "DualIC4VarjoApp shared ReadOnly display stage (D3D12 / IC4Ext v2)\n\n"
-        "Experiment output:\n"
+        "  --mode record|calibration        Default: record\n"
+        "Experiment output (record mode only):\n"
         "  --dir PATH                       Parent directory for experiment folders\n"
         "  --project NAME                   Requested experiment folder name\n"
         "  --metadata-csv FILENAME          Default: rendered_frames.csv\n\n"

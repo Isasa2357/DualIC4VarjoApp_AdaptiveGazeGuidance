@@ -15,8 +15,6 @@
 
 #include <atomic>
 #include <iostream>
-#include <memory>
-#include <optional>
 
 namespace DualIC4Varjo::GracefulShutdownIntegration {
 
@@ -52,24 +50,19 @@ inline bool FinishFadeBeforeReturningToCaller(const char* trigger)
     return FadeOutPostProcessIntegration::ShutdownReady();
 }
 
-inline CheckerboardCalibrationResult RunHeadlessCheckerboardStereoCalibration(
+inline CheckerboardCalibrationResult RunCalibration(
     IC4Ext::D3D12SyncedFrameQueue& inputQueue,
     const IC4Ext::D3D12BackendContext& backend,
-    const CheckerboardCalibrationOptions& options,
-    const std::optional<StereoCalibrationDocument>& initialDocument)
+    const CheckerboardCalibrationOptions& options)
 {
-    // GUI close and Ctrl+C both publish this flag. The calibration bridge watches
-    // it and injects Esc into the otherwise blocking OpenCV loop.
-    const std::atomic<bool>* externalStop =
-        &GuiControlBridge::ApplicationExitRequestedStorage();
-
-    CheckerboardCalibrationResult result =
-        CalibrationRuntimeBridge::RunHeadlessCheckerboardStereoCalibration(
-            inputQueue,
-            backend,
-            options,
-            initialDocument,
-            externalStop);
+    std::cout << "[CALIB] Q: save and exit, R: reset, Esc: cancel\n";
+    CalibrationRuntimeBridge::gCalibrationActive.store(true, std::memory_order_release);
+    // The checkerboard window is visible only in calibration mode. Stop at
+    // the next frame or queue timeout, without synthesizing a system Esc key.
+    auto result = RunCheckerboardStereoCalibration(
+        inputQueue, backend, options,
+        &GuiControlBridge::ApplicationExitRequestedStorage());
+    CalibrationRuntimeBridge::gCalibrationActive.store(false, std::memory_order_release);
 
     // Do not let the caller set gStopRequested until the two-second VST fade has
     // completed. This keeps the Varjo render thread alive while the compositor
