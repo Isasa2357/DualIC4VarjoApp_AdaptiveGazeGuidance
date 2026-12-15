@@ -4,14 +4,12 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <stdexcept>
 
 namespace DualIC4Varjo {
 
-// All coordinates belong to the uncorrected camera preview. Never derive the
-// guide angle or the L/R assignment from scene content.
+// L/R identify the configured camera serials on the uncorrected preview.
 class CameraSetupOverlay {
 public:
     const cv::Mat& compose(const cv::Mat& left, const cv::Mat& right)
@@ -33,20 +31,6 @@ public:
         const int half = display_.cols / 2;
         drawEye(left, display_.colRange(0, half), leftLabel_);
         drawEye(right, display_.colRange(half, display_.cols), rightLabel_);
-
-        // Draw across both halves last so the same color always marks the
-        // same row, even over a letter. Values are BGR, top to bottom.
-        static const std::array<cv::Scalar, 10> colors{{
-            {69, 64, 255}, {27, 145, 255}, {44, 232, 255}, {44, 244, 171}, {102, 231, 23},
-            {176, 226, 0}, {255, 216, 26}, {255, 128, 64}, {255, 105, 163}, {216, 70, 255}
-        }};
-        const int thickness = display_.rows >= 600 ? 2 : 1;
-        for (std::size_t i = 0; i < colors.size(); ++i) {
-            const int y = cvRound(static_cast<double>(i + 1) * display_.rows / 11.0);
-            const cv::Point begin(0, y), end(display_.cols - 1, y);
-            cv::line(display_, begin, end, cv::Scalar::all(0), thickness + 2, cv::LINE_AA);
-            cv::line(display_, begin, end, colors[i], thickness, cv::LINE_AA);
-        }
         return display_;
     }
 

@@ -1,7 +1,6 @@
 #include "CameraSetupOverlay.hpp"
 
 #include <iostream>
-#include <set>
 #include <stdexcept>
 
 namespace {
@@ -20,30 +19,13 @@ void CheckPreview(DualIC4Varjo::CameraSetupOverlay& overlay, cv::Size input, cv:
     Check(image.at<cv::Vec3b>(0, 0)[0] == 40 &&
           image.at<cv::Vec3b>(0, half)[0] == 90, "swapped camera feeds");
 
-    std::set<int> colors;
-    for (int i = 1; i <= 10; ++i) {
-        const int y = cvRound(i * image.rows / 11.0);
-        const auto color = image.at<cv::Vec3b>(y, 16);
-        Check(color[0] != color[2], "missing colored guide");
-        for (int x : {half / 2, half - 1, half, half + half / 2, image.cols - 17}) {
-            Check(image.at<cv::Vec3b>(y, x) == color, "guide interrupted or tilted");
-        }
-        colors.insert((color[0] << 16) | (color[1] << 8) | color[2]);
-    }
-    Check(colors.size() == 10, "duplicate guide colors");
-
     for (int side = 0; side < 2; ++side) {
         const auto eye = image.colRange(side * half, (side + 1) * half);
+        // On uniform inputs all changed pixels must fit the centered L/R box.
+        const auto background = cv::Scalar::all(side == 0 ? 40 : 90);
         cv::Mat mask;
-        // Isolate the white fill and its dark stroke, excluding the guide rows.
-        cv::inRange(eye, cv::Scalar::all(160), cv::Scalar::all(250), mask);
-        cv::Mat outline;
-        cv::inRange(eye, cv::Scalar::all(12), cv::Scalar::all(12), outline);
-        cv::bitwise_or(mask, outline, mask);
-        for (int i = 1; i <= 10; ++i) {
-            const int y = cvRound(i * image.rows / 11.0);
-            mask.rowRange(y - 5, y + 6).setTo(0);
-        }
+        cv::inRange(eye, background, background, mask);
+        cv::bitwise_not(mask, mask);
         const auto box = cv::boundingRect(mask);
         Check(std::abs(box.width - half / 2) <= 3 &&
               std::abs(box.height - image.rows / 2) <= 3, "wrong label size");
