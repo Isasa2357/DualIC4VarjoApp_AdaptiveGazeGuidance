@@ -71,7 +71,7 @@ set(FETCHCONTENT_UPDATES_DISCONNECTED ON CACHE BOOL
 set(DUAL_IC4_VARJO_IC4EXT_TAG
     "abb4488eeb63a06464a5859e1d488092f7e71789")
 set(DUAL_IC4_VARJO_VARJOXR_TAG
-    "3d28a950b54edeafa3e7b595b78cc3b47cdc2ef5")
+    "d8ee031f7ecfea9d92c2b00d8e4b9d47880db5e4")
 set(DUAL_IC4_VARJO_VARJOTOOLKIT_TAG
     "8512ba418dc0e63c67b6e0518ef84dc2b53fb39d")
 set(DUAL_IC4_VARJO_D3D12HELPER_TAG "v1.13.1")
@@ -198,12 +198,16 @@ block(PROPAGATE d3d12helper_SOURCE_DIR d3d12helper_BINARY_DIR)
     FetchContent_MakeAvailable(D3D12Helper)
 endblock()
 
-FetchContent_Declare(
-    VarjoXR
-    GIT_REPOSITORY https://github.com/Isasa2357/VarjoXR.git
-    GIT_TAG        ${DUAL_IC4_VARJO_VARJOXR_TAG}
-    GIT_SHALLOW    FALSE)
-FetchContent_MakeAvailable(VarjoXR)
+# Refresh an existing per-view backend checkout when switching branches.
+block(PROPAGATE varjoxr_SOURCE_DIR varjoxr_BINARY_DIR)
+    set(FETCHCONTENT_UPDATES_DISCONNECTED OFF)
+    set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
+    FetchContent_Declare(VarjoXR
+        GIT_REPOSITORY https://github.com/Isasa2357/VarjoXR.git
+        GIT_TAG        ${DUAL_IC4_VARJO_VARJOXR_TAG}
+        GIT_SHALLOW    FALSE)
+    FetchContent_MakeAvailable(VarjoXR)
+endblock()
 
 set(IC4EXT_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
 set(IC4EXT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -342,6 +346,7 @@ add_executable(DualIC4VarjoApp
     src/StereoCalibrationSave.cpp
     src/StereoCalibrationSupport.cpp
     src/StereoCalibrationSupport.hpp
+    src/StereoFilterShader.hpp
     src/StereoDisplayTextureRing.cpp
     src/StereoDisplayTextureRing.hpp
     src/TimeUtil.cpp
@@ -446,3 +451,15 @@ add_custom_command(TARGET CameraSetupOverlayTest POST_BUILD
         $<TARGET_RUNTIME_DLLS:CameraSetupOverlayTest>
         $<TARGET_FILE_DIR:CameraSetupOverlayTest>
     COMMAND_EXPAND_LISTS VERBATIM)
+
+# Optional regression target. Compiles the submitted HLSL without a GPU or HMD.
+add_executable(FilterRenderingTest EXCLUDE_FROM_ALL
+    tests/FilterRenderingTest.cpp
+    src/StereoCalibrationSupport.cpp)
+target_compile_features(FilterRenderingTest PRIVATE cxx_std_17)
+target_include_directories(FilterRenderingTest PRIVATE src)
+target_link_libraries(FilterRenderingTest PRIVATE
+    VarjoXR::VarjoXR nlohmann_json::nlohmann_json d3dcompiler)
+if(MSVC)
+    target_compile_options(FilterRenderingTest PRIVATE /W4 /permissive- /utf-8 /EHsc)
+endif()

@@ -1,0 +1,141 @@
+// Exercise the actual Plane setup without cameras or a headset.
+#include "StereoCalibrationSupport.hpp"
+
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <stdexcept>
+
+#ifdef _WIN32
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#endif
+
+namespace {
+using namespace DualIC4Varjo;
+using Mode = StereoPostProcessMode;
+using Eye = VarjoXR::Eye;
+
+void Check(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+
+template<class T>
+T ReadConstant(const VarjoXR::XRMaterial& material, std::size_t offset)
+{
+    const auto& bytes = material.processing.userConstants.data;
+    Check(bytes.size() == 320 && offset + sizeof(T) <= bytes.size(), "Unexpected b0 layout");
+    T result{};
+    std::memcpy(&result, bytes.data() + offset, sizeof(T));
+    return result;
+}
+
+void CheckShader(const VarjoXR::TextureProcessingDesc& processing)
+{
+    Check(!processing.hlsl.empty() && processing.userConstants.registerIndex == 0 &&
+        processing.frameConstants.enabled && processing.frameConstants.registerIndex == 1,
+        "Missing shader or constant buffer binding");
+#ifdef _WIN32
+    Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
+    const auto hr = D3DCompile(processing.hlsl.data(), processing.hlsl.size(),
+        processing.sourceName.c_str(), nullptr, nullptr, processing.entryPoint.c_str(),
+        processing.target.c_str(), D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
+    if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+    Check(SUCCEEDED(hr), "D3DCompile failed");
+#endif
+}
+
+void Run()
+{
+    StereoCalibrationDocument doc;
+    doc.format = "vdca.stereo_rectification";
+    doc.version = 1;
+    doc.defaultProfile = "test";
+    doc.sourceSize = doc.calibrationInputSize = {1536, 864};
+    doc.rectifiedOutputSize = {901, 507};
+    doc.resizeMode = "none";
+    doc.rightOrder = "same";
+    doc.samplingFilter = "linear";
+    doc.borderMode = "constant";
+    auto& profile = doc.profiles["test"];
+    profile.leftInverse.rows[2] = -2.;
+    profile.rightInverse.rows[2] = 3.;
+
+    VarjoXR::XRPlane plane;
+    auto source = std::make_shared<VarjoXR::XRTexture>(
+        VarjoXR::BackendType::D3D12, 1536, 864, VarjoXR::TextureOwnership::External);
+    plane.setTexture(source);
+    BlurWaveAnimation animation;
+    std::string shader;
+    for (bool calibrated : {false, true}) {
+        if (calibrated) ApplyCalibrationToPlane(plane, doc, "test");
+        for (auto mode : {Mode::None, Mode::Darken, Mode::Blur, Mode::OutsideBlur, Mode::BlurWave}) {
+            for (int side : {0, 1, 2}) {
+                StereoPostProcessSettings s;
+                s.mode = mode;
+                if (side) {
+                    s.eyeModes.emplace();
+                    (*s.eyeModes)[side - 1] = mode;
+                }
+                s.centerX01 = 0.25f;
+                s.blurRadiusPixels = 12.5f;
+                s.blurStrength01 = 0.75f;
+                for (bool apply : {false, true, true, false}) {
+                    s.enabled = apply;
+                    UpdatePlanePostProcessState(plane, s, 0.f);
+                    UpdateBlurWaveFrame(plane, animation, glm::vec2(0.8f, 0.7f), 5.);
+                    for (auto eye : {Eye::Left, Eye::Right}) {
+                        const auto& mat = plane.material(eye);
+                        const auto& pass = mat.processing;
+                        const auto selected = apply ? s.modeForEye(eye) : Mode::None;
+                        const bool wave = selected == Mode::BlurWave;
+                        Check(pass.enabled == (calibrated || selected != Mode::None), "Wrong bypass");
+                        Check(animation.active[VarjoXR::EyeIndex(eye)] == wave, "Wrong wave eye");
+                        if (pass.hlsl.empty()) {
+                            Check(!pass.enabled, "Missing processing shader");
+                            continue;
+                        }
+                        if (shader.empty()) {
+                            CheckShader(pass);
+                            shader = pass.hlsl;
+                        }
+                        Check(pass.hlsl == shader && pass.timing == VarjoXR::ProcessingTiming::BeforeRenderEachFrame,
+                            "Shader changed during a parameter update");
+                        Check(mat.planePixelShaderHlsl.find("xrTexture.Sample(xrSampler, uv) * tint") != std::string::npos &&
+                              mat.planePixelShaderHlsl.find("params") == std::string::npos, "Plane must only present the result");
+                        Check(ReadConstant<std::uint32_t>(mat, 304) == static_cast<std::uint32_t>(selected), "Wrong mode");
+                        Check(ReadConstant<std::uint32_t>(mat, 308) == (calibrated ? 0u : 1u), "Wrong input geometry");
+                        Check(ReadConstant<float>(mat, 272) == s.centerX01 && ReadConstant<float>(mat, 296) == 12.5f &&
+                              ReadConstant<float>(mat, 300) == 0.75f, "Incorrect ROI or blur parameters");
+                        Check((ReadConstant<float>(mat, 96) > 0.f) == wave, "Stale wave strength");
+                        if (calibrated) {
+                            Check(ReadConstant<float>(mat, 8) == (eye == Eye::Left ? -2.f : 3.f), "Lost homography");
+                        }
+                        if (wave) {
+                            Check(ReadConstant<float>(mat, 64) == 0.25f * (calibrated ? 900.f : 1535.f),
+                                  "Wave center must use output dimensions");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    StereoPostProcessSettings s;
+    s.mode = Mode::Blur;
+    s.enabled = true;
+    UpdatePlanePostProcessReveal(plane, s, 0.25f, 4.f);
+    Check(ReadConstant<float>(plane.material(Eye::Right), 300) == 0.75f, "Reveal was not uploaded");
+}
+} // namespace
+
+int main()
+{
+    try {
+        Run();
+        std::cout << "Filter rendering checks passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}
