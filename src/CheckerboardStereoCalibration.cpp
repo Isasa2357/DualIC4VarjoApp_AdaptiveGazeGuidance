@@ -726,7 +726,7 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
 
         constexpr const char* windowName =
             "Reference Stereo Calibration (affine_vertical)";
-        cv::namedWindow(windowName, cv::WINDOW_NORMAL);
+        bool windowCreated = false;
 
         for (;;) {
             if (stopRequested && stopRequested->load(std::memory_order_acquire)) {
@@ -735,7 +735,7 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
             }
             auto set = inputQueue.waitPopLatestFor(std::chrono::milliseconds(100));
             if (!set) {
-                const int key = cv::waitKey(1) & 0xff;
+                const int key = windowCreated ? (cv::waitKey(1) & 0xff) : -1;
                 if (key == 27 || KeyPressedEdge(VK_ESCAPE, escapePrevious)) {
                     result.aborted = true;
                     break;
@@ -821,16 +821,24 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
                 }
             }
 
-            cv::imshow(
-                windowName,
-                BuildDisplay(
-                    leftBgr,
-                    rightBgr,
-                    detected,
-                    boardSize,
-                    profiles,
-                    observations.size(),
-                    options.minimumSamplePairs));
+            const cv::Mat display = BuildDisplay(
+                leftBgr,
+                rightBgr,
+                detected,
+                boardSize,
+                profiles,
+                observations.size(),
+                options.minimumSamplePairs);
+
+            // Size the image area once from the composed preview, then respect manual resizing.
+            if (!windowCreated) {
+                cv::namedWindow(windowName, cv::WINDOW_NORMAL);
+                cv::resizeWindow(windowName, display.cols, display.rows);
+                windowCreated = true;
+                std::cout << "[CALIB] initial preview size: "
+                          << display.cols << "x" << display.rows << '\n';
+            }
+            cv::imshow(windowName, display);
 
             const int key = cv::waitKey(1) & 0xff;
             const bool reset = key == 'r' || key == 'R' ||
@@ -865,7 +873,7 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
             }
         }
 
-        cv::destroyWindow(windowName);
+        if (windowCreated) cv::destroyWindow(windowName);
         result.capturedSamplePairs = observations.size();
         if (result.aborted) return result;
         if (imageSize.width <= 0 || imageSize.height <= 0) {
