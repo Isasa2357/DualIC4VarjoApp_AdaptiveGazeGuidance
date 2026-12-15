@@ -232,3 +232,49 @@ ROI 内は元の校正後映像を表示し、ROI 外には σ=3 px のガウシ
 対象眼は起動時に固定され、ImGui の `Apply command-line postprocess` はオフで始まります。
 チェックを入れると選択した眼の ROI 外にブラーがかかり、外すと両眼が通常表示に戻ります。
 ImGui の ROI・ブラーのパラメータ調整は利用できます。
+
+## フィルタの操作と記録
+
+実験 UI の condition で種類と対象眼を指定します。トレーニング時は選んだ条件、
+それ以外の区間は `none` で起動します。左右の指定は起動後に変更できません。
+`none` ではモード名だけを表示します。他の条件では Apply、中心点の表示、
+ROI の中心 X/Y と半径 X/Y に加えて、次の項目を表示します。
+
+| condition（片眼版は末尾に `-left` または `-right`） | 追加の調整項目 |
+|---|---|
+| `highlight` | Edge softness、Darken strength |
+| `blur` | Edge softness、Blur radius px、Blur strength |
+| `blur-wave` | Blur strength |
+
+記録開始時に実験ディレクトリへ `<project>_filter_state.csv` を追加します。
+UTF-8 BOM 付きで、全条件で共通の列を使います。同じカメラ画像を再表示した場合も
+描画ごとに 1 行です。`<project>_rendered_frames.csv` の `render_row_index` と結合できます。
+時刻、同期グループ、左右のカメラフレーム番号も同じ値を記録します。
+
+- `filter_name` は起動時の条件名です。両眼の CLI 名 `darken` は `highlight` として記録します。
+  `left_filter` と `right_filter` は眼別の選択です。片眼版の反対眼は `none` です。
+- `apply` はそのフレーム用に読み取ったチェック状態です。オフでも設定値を保持します。
+  無関係な数値と取得できない値は `NaN`、真偽値は 1 または 0 です。
+- `roi_center_x/y` は左上を原点とする UV 座標、`roi_radius_x/y` と `edge_softness` は
+  画像短辺に対する比率です。`darken_strength` は 1 から ROI 外の明るさを引いた値です。
+- `effective_*` は描画直前のシェーダー定数から取得します。両眼では共通、片眼では対象眼の値です。
+  無効なフレームでは `NaN` です。通常の両眼 blur は既存の解除処理が強度を上書きするため、
+  `blur_strength` と `effective_blur_strength` が異なる場合があります。
+- `left_active` と `right_active` は各眼で Plane に映像があり、透明度がゼロでなく、
+  有効な処理に正の強度が設定されたかを示します。ROI が画面全体を覆う場合など、
+  実際に変化した画素数は判定しません。`plane_visible` と `debug_dot_visible` は表示状態、
+  `transition_active` は Apply 切替中、`reveal_active` はキーによる一時解除動作中を示します。
+- `base_blur_sigma_px` は波の背景ブラーの固定値です。`wave_*` は波の動作中に使った
+  σ、角速度（度/秒）、位相（rad）、リング半径（px）、視線の有効性と UV、ROI の画素座標です。
+  無効な視線では `wave_gaze_valid=0` になり、座標は `NaN` になります。
+
+CSV の書き込みは専用スレッドが担当し、終了時に残りの行を書き出します。
+書き込みエラーやキュー超過はコンソールの `[FILTER]` で報告し、他の記録は継続します。
+欠落の確認には行番号を使ってください。
+
+### フィルタログの単体テスト
+
+`tests/FilterStateTest.cpp` は C++17 の単体テストです。アサートを有効にし、
+`src/FilterStateLogger.cpp`、`src/StereoCalibrationSupport.cpp`、VarjoXR の
+`src/Core/XRPlane.cpp` と一緒にビルドします。インクルード先は本プロジェクトの
+`src`、VarjoXR の `include`、GLM、nlohmann/json です。カメラや HMD は不要です。

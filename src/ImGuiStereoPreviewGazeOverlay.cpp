@@ -3,6 +3,7 @@
 
 #include "CalibrationRuntimeBridge.hpp"
 #include "EyeTrackerLoadServiceHook.hpp"
+#include "FilterParameterTraits.hpp"
 #include "GazeOnCameraFrameService.hpp"
 #include "GuiControlBridge.hpp"
 #include "GuiPerformanceStats.hpp"
@@ -609,7 +610,9 @@ void DrawPostProcessPanel()
 
     ImGui::TextUnformatted("Postprocess");
     ImGui::SameLine(0.0f, 14.0f);
-    ImGui::TextDisabled("mode from --postprocess: %s", CalibrationRuntimeBridge::PostProcessModeName(settings));
+    const auto params = FilterParameters(settings.mode);
+    ImGui::TextDisabled("Mode: %s%s", params.name, FilterEyeSuffix(settings));
+    if (!params.usesRoi) return;
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -633,16 +636,24 @@ void DrawPostProcessPanel()
     ImGui::TextDisabled("Clear ellipse radii / short axis");
     changed |= ImGui::SliderFloat("Radius X", &settings.radiusXShortAxis01, 0.0f, 1.5f, "%.3f");
     changed |= ImGui::SliderFloat("Radius Y", &settings.radiusYShortAxis01, 0.0f, 1.5f, "%.3f");
-    changed |= ImGui::SliderFloat("Edge softness", &settings.edgeSoftnessShortAxis01, 0.0f, 0.3f, "%.3f");
+    if (params.usesEdgeSoftness) {
+        changed |= ImGui::SliderFloat("Edge softness", &settings.edgeSoftnessShortAxis01, 0.0f, 0.3f, "%.3f");
+    }
 
     ImGui::Spacing();
-    float darkenStrength = 1.0f - std::clamp(settings.outsideBrightness, 0.0f, 1.0f);
-    if (ImGui::SliderFloat("Darken strength", &darkenStrength, 0.0f, 1.0f, "%.3f")) {
-        settings.outsideBrightness = 1.0f - darkenStrength;
-        changed = true;
+    if (params.usesDarkenStrength) {
+        float darkenStrength = 1.0f - std::clamp(settings.outsideBrightness, 0.0f, 1.0f);
+        if (ImGui::SliderFloat("Darken strength", &darkenStrength, 0.0f, 1.0f, "%.3f")) {
+            settings.outsideBrightness = 1.0f - darkenStrength;
+            changed = true;
+        }
     }
-    changed |= ImGui::SliderFloat("Blur radius px", &settings.blurRadiusPixels, 1.0f, 64.0f, "%.1f");
-    changed |= ImGui::SliderFloat("Blur strength", &settings.blurStrength01, 0.0f, 1.0f, "%.3f");
+    if (params.usesBlurRadius) {
+        changed |= ImGui::SliderFloat("Blur radius px", &settings.blurRadiusPixels, 1.0f, 64.0f, "%.1f");
+    }
+    if (params.usesBlurStrength) {
+        changed |= ImGui::SliderFloat("Blur strength", &settings.blurStrength01, 0.0f, 1.0f, "%.3f");
+    }
 
     if (changed) {
         settings.centerX01 = std::clamp(settings.centerX01, 0.0f, 1.0f);

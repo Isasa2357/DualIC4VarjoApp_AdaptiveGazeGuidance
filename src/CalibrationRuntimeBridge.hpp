@@ -9,6 +9,7 @@
 
 #include "CheckerboardStereoCalibration.hpp"
 #include "StereoCalibrationSupport.hpp"
+#include "FilterObservation.hpp"
 
 #include <VarjoXR/VarjoXR.hpp>
 
@@ -452,6 +453,9 @@ inline void ApplyPlanePostProcessFromKeyboard(VarjoXR::XRPlane& plane)
     static thread_local Clock::time_point pulseStart{};
 
     const auto config = GetPostProcessRuntimeConfig();
+    filterObservation.settings = config.settings;
+    filterObservation.transitionActive = false;
+    filterObservation.revealActive = false;
     if (!config.settings.enabled || !config.settings.hasFilter()) {
         pulseActive = false;
         UpdatePlanePostProcessState(plane, config.settings, 0.0f);
@@ -506,6 +510,7 @@ inline void ApplyPlanePostProcessFromKeyboard(VarjoXR::XRPlane& plane)
         revealAmount = std::clamp(revealAmount, 0.0f, 1.0f);
     }
 
+    filterObservation.revealActive = pulseActive;
     UpdatePlanePostProcessReveal(
         plane, config.settings, revealAmount, config.revealExpandedRadiusShortAxis01);
 }

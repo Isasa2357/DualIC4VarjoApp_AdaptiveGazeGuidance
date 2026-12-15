@@ -320,6 +320,10 @@ add_executable(DualIC4VarjoApp
     src/EyeTrackerLoadServiceHook.cpp
     src/EyeTrackerLoadServiceHook.hpp
     src/FadeOutPostProcessIntegration.hpp
+    src/FilterObservation.hpp
+    src/FilterParameterTraits.hpp
+    src/FilterStateLogger.cpp
+    src/FilterStateLogger.hpp
     src/GazeOnCameraFrameService.cpp
     src/GazeOnCameraFrameService.hpp
     src/IC4ExtV2SharedPipeline.hpp

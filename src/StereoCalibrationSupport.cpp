@@ -1,5 +1,6 @@
 #include "StereoCalibrationSupport.hpp"
 #include "BlurWaveShader.hpp"
+#include "FilterObservation.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -448,6 +449,13 @@ BlurWaveConstants MakeBlurWaveConstants(
     for (int i = 0; i < 3; ++i) {
         wave.rings[i] = static_cast<float>(size.x * std::tan((i + 1) * spacing - phase));
     }
+
+    // Observe the exact values already computed for the shader, without
+    // sampling gaze again or advancing the animation a second time.
+    filterObservation.sigmaPx = sigma;
+    filterObservation.speedDegS = speed / radiansPerDegree;
+    filterObservation.ringRadiiPx = {wave.rings[0], wave.rings[1], wave.rings[2]};
+    filterObservation.waveRoiPx = wave.roiPixels;
 
     const int radius = static_cast<int>(std::ceil(3.0 * sigma));
     wave.rings[3] = static_cast<float>(radius);
