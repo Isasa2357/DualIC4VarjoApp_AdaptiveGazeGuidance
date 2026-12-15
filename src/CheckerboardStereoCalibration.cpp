@@ -727,6 +727,7 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
         constexpr const char* windowName =
             "Reference Stereo Calibration (affine_vertical)";
         bool windowCreated = false;
+        cv::Size previousDisplaySize;
 
         for (;;) {
             if (stopRequested && stopRequested->load(std::memory_order_acquire)) {
@@ -830,12 +831,15 @@ CheckerboardCalibrationResult RunCheckerboardStereoCalibration(
                 observations.size(),
                 options.minimumSamplePairs);
 
-            // Size the image area once from the composed preview, then respect manual resizing.
             if (!windowCreated) {
                 cv::namedWindow(windowName, cv::WINDOW_NORMAL);
-                cv::resizeWindow(windowName, display.cols, display.rows);
                 windowCreated = true;
-                std::cout << "[CALIB] initial preview size: "
+            }
+            // Follow the two/four-panel layout while preserving manual resizing between changes.
+            if (display.size() != previousDisplaySize) {
+                cv::resizeWindow(windowName, display.cols, display.rows);
+                previousDisplaySize = display.size();
+                std::cout << "[CALIB] preview size: "
                           << display.cols << "x" << display.rows << '\n';
             }
             cv::imshow(windowName, display);
