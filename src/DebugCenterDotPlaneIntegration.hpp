@@ -45,6 +45,7 @@ inline bool PlaneHasVisibleAlpha(const VarjoXR::XRPlane& plane) noexcept
 inline void SetDotAlpha(VarjoXR::XRPlane& dotPlane, float alpha) noexcept
 {
     dotPlane.setTint({1.0f, 0.0f, 0.0f, std::clamp(alpha, 0.0f, 1.0f)});
+    filterObservation.debugDotVisible = alpha > 0.f;
 }
 
 inline float FiniteClamp(float value, float fallback, float minValue, float maxValue) noexcept

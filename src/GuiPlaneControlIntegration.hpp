@@ -197,6 +197,8 @@ inline void ApplyPostProcessWithGuiTransition(VarjoXR::XRPlane& plane)
     // revealAmount == 1 means postprocess is effectively removed; revealAmount
     // == 0 means the selected command-line postprocess is fully applied.
     const float revealAmount = transitionToApply ? (1.0f - t) : t;
+    filterObservation.settings = config.settings;
+    filterObservation.transitionActive = true;
     UpdatePlanePostProcessReveal(plane, transitionConfig.settings, revealAmount,
                                  transitionConfig.revealExpandedRadiusShortAxis01);
 }

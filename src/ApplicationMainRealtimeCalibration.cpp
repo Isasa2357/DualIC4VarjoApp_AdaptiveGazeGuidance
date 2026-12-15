@@ -2,6 +2,7 @@
 #include "ExperimentOutput.hpp"
 #include "EyeTrackerLoadServiceHook.hpp"
 #include "GazeOnCameraFrameService.hpp"
+#include "FilterStateLogger.hpp"
 #include "BlurWaveGaze.hpp"
 #include "CalibrationRuntimeBridge.hpp"
 #include "ImuLoadServiceHook.hpp"
@@ -233,6 +234,7 @@ int main(int argc, char** argv)
         << "[LIFECYCLE] initial SyncThreads: Varjo + ImGui (2)\n";
 
     RenderedFrameMetadataLogger logger;
+    FilterStateLogger filterLogger;
     std::shared_ptr<D3D12CoreLib::D3D12Core> core;
     std::shared_ptr<VarjoSession> session;
     std::unique_ptr<ImGuiStereoPreview> pcPreview;
@@ -500,6 +502,7 @@ int main(int argc, char** argv)
 
                         if (monocularFilter) {
                             const auto filter = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig();
+                            filterObservation.settings = filter.settings;
                             UpdatePlanePostProcessState(plane, filter.settings, 0.f);
                         }
                         std::optional<glm::vec2> gazeUv;
@@ -510,6 +513,9 @@ int main(int argc, char** argv)
                         UpdateBlurWaveFrame(plane, blurWaveAnimation, gazeUv,
                             std::chrono::duration<double>(frameSnapshotTime - previousRenderTime).count());
                         previousRenderTime = frameSnapshotTime;
+                        // The coordinated render() hook changes the material for
+                        // the next frame. Snapshot before it, publish after submit.
+                        auto filterRow = CaptureFilterState(plane, blurWaveAnimation, gazeUv);
                         space.render();
                         frameBegun = false;
                         space.endFrame();
@@ -575,10 +581,16 @@ int main(int argc, char** argv)
                             row.syncedQueueStats = varjoOutput->stats();
                             row.leftCameraStats = leftCamera.stats();
                             row.rightCameraStats = rightCamera.stats();
+                            filterRow.renderRowIndex = row.renderRowIndex;
+                            filterRow.renderSubmitUnixUs = row.renderSubmitUnixUs;
+                            filterRow.syncGroupId = row.syncGroupId;
+                            filterRow.leftFrameNumber = row.left.frameNumber;
+                            filterRow.rightFrameNumber = row.right.frameNumber;
                             if (!logger.enqueue(std::move(row))) {
                                 throw std::runtime_error(
                                     "metadata logger failed: " + logger.lastError());
                             }
+                            filterLogger.enqueue(filterRow);
                         }
                     } catch (...) {
                         if (frameBegun) {
@@ -770,6 +782,9 @@ int main(int argc, char** argv)
             throw std::runtime_error(logger.lastError());
         }
 
+        filterLogger.start(outputLayout.directory /
+            (outputLayout.resolvedProjectName + "_filter_state.csv"));
+
         std::atomic<bool> gazeBridgeStop{false};
         std::thread gazeBridge([&]() {
             while (!gazeBridgeStop.load(std::memory_order_acquire)) {
@@ -822,6 +837,7 @@ int main(int argc, char** argv)
         timestampService.stop();
         keyInputService.stop();
         logger.stop();
+        filterLogger.stop();
 
         pcPreview->stopAndJoin();
         displayRing.waitIdle();
