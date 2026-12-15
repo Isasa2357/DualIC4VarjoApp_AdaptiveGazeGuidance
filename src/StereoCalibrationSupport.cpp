@@ -189,11 +189,11 @@ StereoPostProcessSettings SanitizePostProcessSettings(
     settings.centerX01 = std::clamp(FiniteOr(settings.centerX01, 0.5f), 0.0f, 1.0f);
     settings.centerY01 = std::clamp(FiniteOr(settings.centerY01, 0.5f), 0.0f, 1.0f);
     settings.radiusShortAxis01 = std::clamp(
-        FiniteOr(settings.radiusShortAxis01, 0.2f), 0.0f, 4.0f);
+        FiniteOr(settings.radiusShortAxis01, kDefaultRoiRadiusShortAxis01), 0.0f, 4.0f);
     settings.radiusXShortAxis01 = std::clamp(
-        FiniteOr(settings.radiusXShortAxis01, 0.2f), 0.0f, 4.0f);
+        FiniteOr(settings.radiusXShortAxis01, kDefaultRoiRadiusShortAxis01), 0.0f, 4.0f);
     settings.radiusYShortAxis01 = std::clamp(
-        FiniteOr(settings.radiusYShortAxis01, 0.15f), 0.0f, 4.0f);
+        FiniteOr(settings.radiusYShortAxis01, kDefaultRoiRadiusShortAxis01), 0.0f, 4.0f);
     settings.edgeSoftnessShortAxis01 = std::clamp(
         FiniteOr(settings.edgeSoftnessShortAxis01, 0.03f), 0.0f, 4.0f);
     settings.outsideBrightness = std::clamp(
@@ -617,7 +617,7 @@ void UpdatePlanePostProcessReveal(
         auto animated = settings;
         switch (settings.modeForEye(eye)) {
         case StereoPostProcessMode::Darken: {
-            const float base = std::clamp(FiniteOr(settings.radiusShortAxis01, 0.25f), 0.0f, 4.0f);
+            const float base = std::clamp(FiniteOr(settings.radiusShortAxis01, kDefaultRoiRadiusShortAxis01), 0.0f, 4.0f);
             const float expanded = FiniteOr(expandedRadiusShortAxis01, 4.0f);
             const float target = std::clamp(expanded > 0.0f ? expanded : 4.0f, base, 4.0f);
             animated.radiusShortAxis01 = base + (target - base) * reveal;

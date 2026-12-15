@@ -78,9 +78,6 @@ inline StereoPostProcessSettings MakeDarkenPostProcessSettings() noexcept
     StereoPostProcessSettings settings{};
     settings.mode = StereoPostProcessMode::Darken;
     settings.enabled = true;
-    settings.centerX01 = 0.5f;
-    settings.centerY01 = 0.5f;
-    settings.radiusShortAxis01 = 0.25f;
     settings.edgeSoftnessShortAxis01 = 0.03f;
     settings.outsideBrightness = 0.5f;
     settings.blurRadiusPixels = 4.0f;
@@ -94,9 +91,6 @@ inline StereoPostProcessSettings MakeBlurPostProcessSettings() noexcept
     StereoPostProcessSettings settings{};
     settings.mode = StereoPostProcessMode::Blur;
     settings.enabled = true;
-    settings.centerX01 = 0.5f;
-    settings.centerY01 = 0.5f;
-    settings.radiusShortAxis01 = 0.22f;
     settings.edgeSoftnessShortAxis01 = 0.015f;
     settings.outsideBrightness = 1.0f;
     settings.blurRadiusPixels = 4.0f;
@@ -154,9 +148,6 @@ inline bool ApplyCommandLinePostProcessMode(
     if (value == L"blur-wave" || value == L"blur-wave-left" || value == L"blur-wave-right") {
         config.settings = MakeBlurPostProcessSettings();
         config.settings.mode = StereoPostProcessMode::BlurWave;
-        config.settings.radiusShortAxis01 = 0.10f;
-        config.settings.radiusXShortAxis01 = 0.10f;
-        config.settings.radiusYShortAxis01 = 0.10f;
         if (value != L"blur-wave") {
             SelectSingleEye(config.settings,
                 value == L"blur-wave-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right);

@@ -43,6 +43,7 @@ enum class StereoPostProcessMode : std::uint32_t {
     OutsideBlur = 4,
 };
 
+inline constexpr float kDefaultRoiRadiusShortAxis01 = 0.10f;
 inline constexpr float kDefaultWaveMaxSigmaPercent = 20.f;
 
 // Zero selects the farthest corner. Both rendering and the guides use the
@@ -57,12 +58,12 @@ struct StereoPostProcessSettings {
 
     // Legacy circular clear radius. Older integration hooks still write this.
     // The renderer now uses radiusXShortAxis01/radiusYShortAxis01.
-    float radiusShortAxis01 = 0.2f;
+    float radiusShortAxis01 = kDefaultRoiRadiusShortAxis01;
 
     // Clear ellipse radii measured against the output image short axis.
     // X/Y are independent so the non-postprocessed area can be stretched.
-    float radiusXShortAxis01 = 0.2f;
-    float radiusYShortAxis01 = 0.15f;
+    float radiusXShortAxis01 = kDefaultRoiRadiusShortAxis01;
+    float radiusYShortAxis01 = kDefaultRoiRadiusShortAxis01;
 
     float edgeSoftnessShortAxis01 = 0.03f;
     float outsideBrightness = 0.25f;

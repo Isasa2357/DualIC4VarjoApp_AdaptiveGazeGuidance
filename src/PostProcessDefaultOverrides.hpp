@@ -17,11 +17,7 @@ inline void ApplyOnce()
         return;
     }
 
-    if (config.settings.mode != StereoPostProcessMode::BlurWave) {
-        config.settings.radiusShortAxis01 = 0.2f;
-        config.settings.radiusXShortAxis01 = 0.2f;
-        config.settings.radiusYShortAxis01 = 0.15f;
-    }
+    // Keep the common ROI defaults from StereoPostProcessSettings for every filter.
     config.settings.outsideBrightness = 0.25f; // darken strength = 0.75
     config.settings.blurRadiusPixels = 6.0f;
     config.settings.blurSigmaPixels = 3.0f;

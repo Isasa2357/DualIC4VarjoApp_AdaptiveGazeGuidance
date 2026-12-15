@@ -129,9 +129,7 @@ void CheckDebugView()
         VarjoXR::BackendType::D3D12, 1536, 864, VarjoXR::TextureOwnership::External));
     for (auto eye : {Eye::Left, Eye::Right}) video.material(eye).processing.outputSize = {901, 501};
     StereoPostProcessSettings s;
-    s.centerX01 = 0.25f;
-    s.radiusShortAxis01 = s.radiusXShortAxis01 = 0.1f;
-    s.radiusYShortAxis01 = 0.15f;
+    // Use the shared startup ROI without overriding either radius.
     for (auto mode : {Mode::Darken, Mode::Blur, Mode::OutsideBlur, Mode::BlurWave}) {
         for (auto selected : {Eye::Left, Eye::Right}) {
             s.mode = mode;
@@ -146,13 +144,19 @@ void CheckDebugView()
                     const auto& m = overlay.material(eye);
                     Check(m.tint.a > 0.f && !m.planePixelShaderHlsl.empty(), "Missing guide on one eye");
                     Check(m.params1.x == 901.f && m.params1.y == 501.f, "Wrong output size");
-                    Check(std::abs(m.params0.z - 50.1f) < 1.e-4f && std::abs(m.params0.w - 75.15f) < 1.e-4f,
-                          "Wrong ROI ellipse");
+                    Check(m.params0.x == 450.f && m.params0.y == 250.f, "Wrong initial ROI center");
+                    Check(std::abs(m.params0.z - 50.1f) < 1.e-4f && std::abs(m.params0.w - 50.1f) < 1.e-4f,
+                          "Expected a circular ROI with a 10 percent short-side radius");
                     Check(m.params1.z == (mode == Mode::BlurWave ? 100.f : 0.f), "Wrong peak guide");
                 }
             }
         }
     }
+    s.centerX01 = 0.25f;
+    s.radiusYShortAxis01 = 0.15f;
+    Check(DebugView::SyncOverlay(video, overlay, s, true) &&
+        std::abs(overlay.material(Eye::Right).params0.w - 75.15f) < 1.e-4f &&
+        overlay.material(Eye::Right).params0.x == 225.f, "Custom ROI not applied");
     s.waveMaxSigmaPercent = 30.f;
     Check(DebugView::SyncOverlay(video, overlay, s, true) &&
         overlay.material(Eye::Left).params1.z == 150.f, "Distance slider did not move guide");
