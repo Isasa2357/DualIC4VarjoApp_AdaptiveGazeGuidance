@@ -73,7 +73,8 @@ bool ParsePostProcessMode(
         return true;
     }
     if (value == "darken" || value == "highlight-left" || value == "highlight-right" ||
-        value == "blur-wave" || value == "blur-left" || value == "blur-right") {
+        value == "blur-wave" || value == "blur-wave-left" || value == "blur-wave-right" ||
+        value == "blur-left" || value == "blur-right") {
         normalized = value;
         return true;
     }
@@ -308,7 +309,7 @@ bool ParseArguments(
         } else if (option == "--postprocess") {
             if (!ParsePostProcessMode(value, config.postProcessMode)) {
                 error = "--postprocess must be none, darken, highlight-left, highlight-right, "
-                        "blur, blur-wave, blur-left, blur-right, or blue";
+                        "blur, blur-wave, blur-wave-left, blur-wave-right, blur-left, blur-right, or blue";
                 return false;
             }
         } else if (option == "--pc-preview") {
@@ -445,7 +446,8 @@ void PrintUsage(std::ostream& out)
         "  --plane-width-m N --plane-height-m N\n"
         "  --plane-x-m N --plane-y-m N --plane-distance-m N\n"
         "  --display-ring-size N\n"
-        "  --postprocess none|darken|highlight-left|highlight-right|blur|blur-wave|blur-left|blur-right\n"
+        "  --postprocess none|darken|highlight-left|highlight-right|blur|blur-left|blur-right|\n"
+        "                blur-wave|blur-wave-left|blur-wave-right\n"
         "                Default: none; blue is accepted as blur alias\n"
         "  --name NAME                      Personalization profile in personalization/NAME.json; default DEFAULT\n\n"
         "PC ImGui preview:\n"

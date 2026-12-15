@@ -28,6 +28,8 @@ CONDITION_TO_POSTPROCESS = {
     "highlight-left": "highlight-left",
     "highlight-right": "highlight-right",
     "blur-wave": "blur-wave",
+    "blur-wave-left": "blur-wave-left",
+    "blur-wave-right": "blur-wave-right",
     "blur-left": "blur-left",
     "blur-right": "blur-right",
 }

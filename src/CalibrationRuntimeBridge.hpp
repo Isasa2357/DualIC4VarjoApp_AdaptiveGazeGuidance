@@ -62,7 +62,10 @@ inline const char* PostProcessModeName(const StereoPostProcessSettings& settings
         return settings.modeForEye(VarjoXR::Eye::Left) == StereoPostProcessMode::Darken
             ? "highlight-left" : "highlight-right";
     case StereoPostProcessMode::Blur: return "blur";
-    case StereoPostProcessMode::BlurWave: return "blur-wave";
+    case StereoPostProcessMode::BlurWave:
+        if (!settings.isMonocular()) return "blur-wave";
+        return settings.modeForEye(VarjoXR::Eye::Left) == StereoPostProcessMode::BlurWave
+            ? "blur-wave-left" : "blur-wave-right";
     case StereoPostProcessMode::None:
     default:
         return "none";
@@ -147,12 +150,16 @@ inline bool ApplyCommandLinePostProcessMode(
         SelectSingleEye(config.settings, value == L"blur-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right);
         return true;
     }
-    if (value == L"blur-wave") {
+    if (value == L"blur-wave" || value == L"blur-wave-left" || value == L"blur-wave-right") {
         config.settings = MakeBlurPostProcessSettings();
         config.settings.mode = StereoPostProcessMode::BlurWave;
         config.settings.radiusShortAxis01 = 0.10f;
         config.settings.radiusXShortAxis01 = 0.10f;
         config.settings.radiusYShortAxis01 = 0.10f;
+        if (value != L"blur-wave") {
+            SelectSingleEye(config.settings,
+                value == L"blur-wave-left" ? VarjoXR::Eye::Left : VarjoXR::Eye::Right);
+        }
         return true;
     }
     if (value == L"blur" || value == L"blue") {
