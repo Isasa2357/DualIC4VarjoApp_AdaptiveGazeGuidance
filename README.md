@@ -56,18 +56,26 @@ XRSpace render thread
 
 Varjo表示用の`StereoDisplayTextureRing`は、共有カメラテクスチャをconsumer所有の表示テクスチャへコピーします。このコピーはIC4Extのfan-out用コピーではなく、Varjoへ安定した表示リソースを渡すための表示consumer内部処理です。コピー元のIC4Ext共有テクスチャ自体は遷移させず、FramePool leaseをGPU完了まで保持します。
 
-## ライブキャリブレーションの動的出力
+## 実験前の位置合わせと記録
 
-IC4Ext v2では、ライブキャリブレーション開始時にカメラへ第2のコピー出力を追加しません。代わりに中央`FrameSyncThread`へ校正用の`ReadOnlyFrameSetQueue`を一時登録します。
+`python launch_experiment_ui.py` を起動します。`Calibration JSON` 欄は位置合わせの保存先と記録時の入力に共通です。
+初期値はリポジトリ直下の `stereo_calibration.json` です。新規保存先は直接入力、保存済みファイルは
+`Browse...` から選択できます。カメラの左右、解像度、切り出し位置を合わせてください。
 
-```text
-central FrameSyncThread
-  +-- Varjo ReadOnly output
-  +-- ImGui ReadOnly output
-  +-- calibration ReadOnly output   <- calibration中だけ登録
-```
+1. 実験前に `Run calibration` を押します。OpenCV の画面で検出した角と補正後の水平線を確認します。
+   UI の設定は内角 9×12、最低 12 組、取得間隔 500 ms、最小移動量 20 px です。
+   R で観測をクリア、Q で有効な推定結果を保存して終了、Esc で保存せず終了します。
+   保存が成功すると指定した JSON を置き換えます。実験フォルダ、録画、実験ログは作成しません。
+2. 終了するとプロファイル一覧が更新されます。`Calibration profile` で使用する補正を選びます。
+   初期値は JSON の `default_profile` です。今回の推定に成功したプロファイルだけが保存されます。
+3. warmup、GoProCalib、pre-test、train1～3、post-test、practice はすべて記録モードです。
+   GoProCalib も従来どおり記録区間です。チェッカーボードの確認画面や検出処理は起動しません。
+   指定した JSON と最初のカメラ映像のサイズを照合し、左右映像と視線座標に同じ補正を使います。
+   JSON がない場合、プロファイルが無効な場合、サイズが違う場合は記録開始前に終了します。
 
-校正終了時には校正用outputの供給を停止してchannelを閉じます。左右カメラのcapture workerとVarjo表示経路はそのまま動作します。
+1 回の起動で使う共有出力は Varjo、ImGui と、選択したモード専用の出力の計 3 本です。
+位置合わせでは 3 本目を OpenCV が読み、記録では NVENC が読みます。
+ランチャーは `out/build/blur-wave` と `out/build/default` の Release 版のうち更新時刻が新しい方を使います。
 
 ## HLSL定数の非同期共有
 
@@ -116,6 +124,7 @@ cmake --build out\build\default --config Release --parallel
 
 ```bat
 out\build\default\Release\DualIC4VarjoApp.exe ^
+  --mode record ^
   --dir "logs" ^
   --project experiment01 ^
   --left-serial "LEFT_CAMERA_SERIAL" ^
@@ -148,11 +157,16 @@ out\build\default\Release\DualIC4VarjoApp.exe ^
 --right-unique-name
 ```
 
-保存せずライブキャリブレーションする場合は、`--calib`を次へ変更します。
+モードを省略すると `record` です。使用するプロファイルを変更する場合は
+`--calib-profile affine_full` などを指定します。指定はその起動中のみ有効で、JSON は書き換えません。
+位置合わせ時は上記の `--mode record` を次の指定に変更します。`--dir` と `--project` は不要です。
 
 ```bat
-  --calib - ^
+  --mode calibration --calib-board-cols 9 --calib-board-rows 12 ^
 ```
+
+両モードとも `--calib` にファイルパスを指定します。従来の `--calib -` は使用できません。
+位置合わせをキャンセルした場合は終了コード 3 を返します。
 
 ## 出力
 

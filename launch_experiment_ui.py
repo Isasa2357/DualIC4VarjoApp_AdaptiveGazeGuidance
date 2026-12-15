@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -46,53 +45,52 @@ BUTTONS = [
 ]
 
 
-def read_calibration() -> dict:
-    document = json.loads(CALIB_JSON.read_text(encoding="utf-8-sig"))
+def read_calibration(path: Path = CALIB_JSON) -> dict:
+    document = json.loads(path.read_text(encoding="utf-8-sig"))
     profiles = document.get("profiles") if isinstance(document, dict) else None
     if not isinstance(profiles, dict) or not profiles:
-        raise ValueError(f"No calibration profiles in {CALIB_JSON}")
+        raise ValueError(f"No calibration profiles in {path}")
     default = document.get("default_profile")
     if not isinstance(default, str) or default not in profiles:
-        raise ValueError(f"Invalid default_profile in {CALIB_JSON}")
+        raise ValueError(f"Invalid default_profile in {path}")
     return document
-
-
-def calibration_for_launch(profile: str, output_dir: str) -> Path:
-    document = read_calibration()
-    if profile not in document["profiles"]:
-        raise ValueError("Select an available calibration profile.")
-    if profile == document["default_profile"]:
-        return CALIB_JSON
-
-    document["default_profile"] = profile
-    directory = REPO_ROOT / output_dir / "calibration_profiles"
-    directory.mkdir(parents=True, exist_ok=True)
-    stream = tempfile.NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=directory, prefix="stereo_", suffix=".json", delete=False,
-    )
-    path = Path(stream.name)
-    try:
-        with stream:
-            json.dump(document, stream, indent=2, ensure_ascii=False)
-            stream.write("\n")
-    except OSError:
-        path.unlink(missing_ok=True)
-        raise
-    return path
 
 
 def build_command(
     exe: Path, output_dir: str, project: str, name: str, postprocess: str,
     left_serial: str, right_serial: str, calibration_path: Path = CALIB_JSON,
+    *, mode: str = "record", profile: str = "",
 ) -> list[str]:
     if not left_serial or not right_serial:
         raise ValueError("Enter the serial IDs of both cameras.")
     if left_serial == right_serial:
         raise ValueError("Left and right serial IDs must identify different cameras.")
-    return [
-        str(exe),
-        "--dir", output_dir,
-        "--project", project,
+    if mode not in ("record", "calibration"):
+        raise ValueError(f"Unknown mode: {mode}")
+    if calibration_path.is_dir() or calibration_path.name == "-":
+        raise ValueError("Select a calibration JSON file.")
+    command = [str(exe), "--mode", mode, "--calib", str(calibration_path)]
+    if mode == "record":
+        document = read_calibration(calibration_path)
+        profile = profile or document["default_profile"]
+        if profile not in document["profiles"]:
+            raise ValueError("Select an available calibration profile.")
+        command.extend([
+            "--dir", output_dir, "--project", project,
+            "--calib-profile", profile, "--postprocess", postprocess,
+        ])
+    else:
+        if calibration_path.resolve() in (LEFT_JSON.resolve(), RIGHT_JSON.resolve()):
+            raise ValueError("Choose a different file from the camera configuration.")
+        command.extend([
+            "--calib-board-cols", "9",
+            "--calib-board-rows", "12",
+            "--calib-min-samples", "12",
+            "--calib-capture-interval-ms", "500",
+            "--calib-min-motion-px", "20",
+            "--postprocess", "none",
+        ])
+    return command + [
         "--name", name,
         "--left-serial", left_serial,
         "--right-serial", right_serial,
@@ -108,13 +106,6 @@ def build_command(
         "--camera-start-delay-ms", "0",
         "--sync-timestamp", "host",
         "--sync-tolerance-ms", "5.0",
-        "--calib", str(calibration_path),
-        "--calib-board-cols", "9",
-        "--calib-board-rows", "12",
-        "--calib-min-samples", "12",
-        "--calib-capture-interval-ms", "500",
-        "--calib-min-motion-px", "20",
-        "--postprocess", postprocess,
         "--pc-preview", "1",
         "--pc-preview-width", "1600",
         "--pc-preview-height", "800",
@@ -139,6 +130,7 @@ class LauncherApp(tk.Tk):
         self.left_serial_var = tk.StringVar(value=51520169)
         self.right_serial_var = tk.StringVar(value=25621771)
         self.condition_var = tk.StringVar(value="none")
+        self.calibration_var = tk.StringVar(value=str(CALIB_JSON))
         self.profile_var = tk.StringVar()
         self.last_process: subprocess.Popen[bytes] | None = None
 
@@ -169,16 +161,31 @@ class LauncherApp(tk.Tk):
         )
         condition.grid(row=len(entries), column=1, sticky="w", pady=4)
 
-        ttk.Label(root, text="Calibration profile").grid(row=len(entries) + 1, column=0, sticky="w")
+        setup = ttk.LabelFrame(root, text="Stereo alignment (no recording)", padding=8)
+        setup.grid(row=len(entries) + 1, column=0, columnspan=4, sticky="ew", pady=(10, 4))
+        ttk.Label(setup, text="Calibration JSON").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        path_entry = ttk.Entry(setup, textvariable=self.calibration_var, width=52)
+        path_entry.grid(row=0, column=1, sticky="ew", pady=4)
+        path_entry.bind("<FocusOut>", lambda _: self.refresh_profiles())
+        ttk.Button(setup, text="Browse...", command=self.browse_calibration).grid(row=0, column=2, padx=4)
+        ttk.Button(
+            setup, text="Run calibration", command=lambda: self.launch("Calibration", mode="calibration"),
+        ).grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Label(setup, text="Q: save/replace JSON and exit    R: reset    Esc: cancel").grid(
+            row=1, column=1, columnspan=2, sticky="w",
+        )
+
+        record = ttk.LabelFrame(root, text="Record using saved alignment", padding=8)
+        record.grid(row=len(entries) + 2, column=0, columnspan=4, sticky="ew", pady=(8, 4))
+        ttk.Label(record, text="Calibration profile").grid(row=0, column=0, sticky="w")
         self.profile_box = ttk.Combobox(
-            root, textvariable=self.profile_var, state="readonly", width=20,
+            record, textvariable=self.profile_var, state="readonly", width=24,
             postcommand=self.refresh_profiles,
         )
-        self.profile_box.grid(row=len(entries) + 1, column=1, sticky="w", pady=4)
+        self.profile_box.grid(row=0, column=1, sticky="w", padx=8, pady=4)
         self.refresh_profiles()
-
-        button_frame = ttk.LabelFrame(root, text="Launch", padding=8)
-        button_frame.grid(row=len(entries) + 2, column=0, columnspan=4, sticky="ew", pady=(12, 4))
+        button_frame = ttk.Frame(record)
+        button_frame.grid(row=1, column=0, columnspan=2, sticky="w")
         for index, (label, suffix, source) in enumerate(BUTTONS):
             button = ttk.Button(
                 button_frame,
@@ -196,9 +203,25 @@ class LauncherApp(tk.Tk):
         self.status.insert("end", "Waiting for launch.\n")
         self.status.configure(state="disabled")
 
+    def calibration_path(self) -> Path:
+        value = self.calibration_var.get().strip()
+        if not value:
+            raise ValueError("Enter the calibration JSON path.")
+        return (REPO_ROOT / value).resolve()
+
+    def browse_calibration(self) -> None:
+        path = filedialog.askopenfilename(
+            title="Select saved calibration", initialdir=str(REPO_ROOT),
+            filetypes=[("Calibration JSON", "*.json")],
+        )
+        if path:
+            self.calibration_var.set(path)
+            self.profile_var.set("")
+            self.refresh_profiles()
+
     def refresh_profiles(self) -> None:
         try:
-            document = read_calibration()
+            document = read_calibration(self.calibration_path())
         except (ValueError, OSError):
             # Launch reports the file error; reopening this list retries the read.
             self.profile_box.configure(values=())
@@ -234,8 +257,14 @@ class LauncherApp(tk.Tk):
         project = f"{base_project}{suffix}"
         return output_dir, project, name, selected_condition, postprocess
 
-    def launch(self, label: str, suffix: str, source: str) -> None:
-        exe = next((path for path in EXE_CANDIDATES if path.is_file()), None)
+    def launch(self, label: str, suffix: str = "", source: str = "none", *, mode: str = "record") -> None:
+        if self.last_process is not None:
+            messagebox.showwarning("Already running", "Wait for the current camera session to exit.")
+            return
+        exe = max(
+            (path for path in EXE_CANDIDATES if path.is_file()),
+            key=lambda path: path.stat().st_mtime_ns, default=None,
+        )
         if exe is None:
             paths = "\n".join(str(path) for path in EXE_CANDIDATES)
             messagebox.showerror("Executable not found", f"Build Release first. Checked:\n{paths}")
@@ -247,14 +276,19 @@ class LauncherApp(tk.Tk):
         if not RIGHT_JSON.is_file():
             messagebox.showerror("Config not found", f"Right JSON was not found:\n{RIGHT_JSON}")
             return
-        profile = self.profile_var.get()
-        calibration_path = CALIB_JSON
         try:
-            output_dir, project, name, selected_condition, postprocess = self.resolve_values(suffix, source)
-            calibration_path = calibration_for_launch(profile, output_dir)
+            calibration_path = self.calibration_path()
+            name = self.name_var.get().strip() or "DEFAULT"
+            if mode == "calibration":
+                output_dir = project = profile = ""
+                postprocess = "none"
+            else:
+                output_dir, project, name, _, postprocess = self.resolve_values(suffix, source)
+                profile = self.profile_var.get()
             command = build_command(
                 exe, output_dir, project, name, postprocess,
-                self.left_serial_var.get().strip(), self.right_serial_var.get().strip(), calibration_path,
+                self.left_serial_var.get().strip(), self.right_serial_var.get().strip(),
+                calibration_path, mode=mode, profile=profile,
             )
             self.last_process = subprocess.Popen(
                 command,
@@ -262,22 +296,37 @@ class LauncherApp(tk.Tk):
                 creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             )
         except (OSError, ValueError) as error:
-            if calibration_path != CALIB_JSON:
-                calibration_path.unlink(missing_ok=True)
             messagebox.showerror("Launch failed", str(error))
             return
 
         self.append_status(
-            "\n"
-            f"[{label}] launched\n"
-            f"project: {project}\n"
-            f"name: {name}\n"
-            f"condition: {selected_condition}\n"
-            f"calibration profile (saved): {profile}\n"
-            f"--postprocess: {postprocess}\n"
-            f"pid: {self.last_process.pid}\n"
+            f"\n[{label}] {mode} started (PID {self.last_process.pid})\n"
             f"command: {command_for_display(command)}\n"
         )
+        self.after(400, self.check_process, mode, calibration_path)
+
+    def check_process(self, mode: str, path: Path) -> None:
+        if self.last_process is None:
+            return
+        code = self.last_process.poll()
+        if code is None:
+            self.after(400, self.check_process, mode, path)
+            return
+        self.last_process = None
+        if mode == "calibration":
+            self.refresh_profiles()
+            if code == 3:
+                self.append_status("Calibration cancelled. No changes saved.\n")
+                return
+            if code == 0:
+                self.append_status(f"Calibration saved: {path}\n")
+                return
+        if code != 0:
+            error = f"{mode} failed (exit code {code}). Check the calibration JSON and camera settings."
+            self.append_status(error + "\n")
+            messagebox.showerror("Application failed", error)
+        else:
+            self.append_status("Recording finished.\n")
 
 
 def main() -> int:
