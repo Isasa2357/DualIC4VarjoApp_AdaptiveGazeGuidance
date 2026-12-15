@@ -37,7 +37,7 @@ inline std::atomic_bool& ApplicationExitRequestedStorage() noexcept
     return value;
 }
 
-inline std::atomic_bool& PostProcessDebugCenterDotVisibleStorage() noexcept
+inline std::atomic_bool& PostProcessDebugViewVisibleStorage() noexcept
 {
     static std::atomic_bool value{false};
     return value;
@@ -132,14 +132,14 @@ inline void RequestApplicationExit() noexcept
     ApplicationExitRequestedStorage().store(true, std::memory_order_release);
 }
 
-inline bool PostProcessDebugCenterDotVisible() noexcept
+inline bool PostProcessDebugViewVisible() noexcept
 {
-    return PostProcessDebugCenterDotVisibleStorage().load(std::memory_order_acquire);
+    return PostProcessDebugViewVisibleStorage().load(std::memory_order_acquire);
 }
 
-inline void SetPostProcessDebugCenterDotVisible(bool visible) noexcept
+inline void SetPostProcessDebugViewVisible(bool visible) noexcept
 {
-    PostProcessDebugCenterDotVisibleStorage().store(visible, std::memory_order_release);
+    PostProcessDebugViewVisibleStorage().store(visible, std::memory_order_release);
 }
 
 inline void RequestMoveLeft() noexcept { MoveLeftCounter().fetch_add(1, std::memory_order_acq_rel); }

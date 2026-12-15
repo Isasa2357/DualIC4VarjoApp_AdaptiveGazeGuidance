@@ -272,7 +272,7 @@ ImGui の ROI・ブラーのパラメータ調整は利用できます。
 
 実験 UI の condition で種類と対象眼を指定します。トレーニング時は選んだ条件、
 それ以外の区間は `none` で起動します。左右の指定は起動後に変更できません。
-`none` ではモード名だけを表示します。他の条件では Apply、中心点の表示、
+`none` ではモード名だけを表示します。他の条件では Apply、Show debug view、
 ROI の中心 X/Y と半径 X/Y に加えて、次の項目を表示します。
 
 | condition（片眼版は末尾に `-left` または `-right`） | 追加の調整項目 |
@@ -280,6 +280,22 @@ ROI の中心 X/Y と半径 X/Y に加えて、次の項目を表示します。
 | `highlight` | Edge softness、Darken strength |
 | `blur` | Edge softness、Blur radius px、Blur strength |
 | `blur-wave` | Blur strength、Max sigma distance |
+
+### Show debug view
+
+ImGui の Postprocess で `Show debug view` をオンにすると、ImGui の左右のプレビューと
+Varjo の両眼に次のガイドを重ねます。初期値はオフです。`-left` や `-right` でも
+ガイドは両眼に表示され、フィルタの適用先は変わりません。Apply がオフの間も調整できます。
+
+- 赤い点は ROI の中心です。
+- 緑の線は ROI の境界です。Radius X と Radius Y が異なると楕円になります。
+- オレンジの円は `blur-wave` の σ が最大になる距離です。初期値は短辺の 20% です。
+  画像内の部分だけが見えるため、`Use farthest corner` ではほぼ全周が画面外になります。
+
+ImGui では左右それぞれの校正行列を使い、補正前の画像上の対応位置にガイドを表示します。
+視線が取得できない間も表示され、録画用のカメラ映像には描き込みません。
+
+### フィルタの記録
 
 記録開始時に実験ディレクトリへ `<project>_filter_state.csv` を追加します。
 UTF-8 BOM 付きで、全条件で共通の列を使います。同じカメラ画像を再表示した場合も
@@ -297,7 +313,8 @@ UTF-8 BOM 付きで、全条件で共通の列を使います。同じカメラ�
   `blur_strength` と `effective_blur_strength` が異なる場合があります。
 - `left_active` と `right_active` は各眼で Plane に映像があり、透明度がゼロでなく、
   有効な処理に正の強度が設定されたかを示します。ROI が画面全体を覆う場合など、
-  実際に変化した画素数は判定しません。`plane_visible` と `debug_dot_visible` は表示状態、
+  実際に変化した画素数は判定しません。`plane_visible` は映像、`debug_dot_visible` は
+  Varjo のデバッグ表示全体の状態です。既存ログとの互換性のため列名を維持しています。
   `transition_active` は Apply 切替中、`reveal_active` はキーによる一時解除動作中を示します。
 - `base_blur_sigma_px` は波の背景ブラーの固定値です。`wave_*` は波の動作中に使った
   σ、角速度（度/秒）、位相（rad）、リング半径（px）、視線の有効性と UV、ROI の画素座標です。

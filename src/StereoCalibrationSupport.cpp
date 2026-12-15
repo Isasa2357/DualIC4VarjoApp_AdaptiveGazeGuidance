@@ -422,9 +422,7 @@ BlurWaveConstants MakeBlurWaveConstants(
     // Wave motion uses the farthest corner, regardless of the strength setting.
     const glm::vec2 farthest = glm::max(center, last - center);
     const float maxRadius = std::hypot(farthest.x, farthest.y);
-    const double sigmaDistance = material.params1.z > 0.f
-        ? std::min<double>(maxRadius, std::min(last.x, last.y) * (material.params1.z / 100.0))
-        : maxRadius;
+    const double sigmaDistance = WaveMaxSigmaDistance(maxRadius, std::min(last.x, last.y), material.params1.z);
     filterObservation.waveRoiPx = wave.roiPixels;
     filterObservation.maxSigmaDistancePx = sigmaDistance;
 
@@ -479,6 +477,11 @@ BlurWaveConstants MakeBlurWaveConstants(
 }
 
 } // namespace
+
+double WaveMaxSigmaDistance(float corner, float shortSpan, float percent) noexcept
+{
+    return percent > 0.f ? std::min<double>(corner, shortSpan * (percent / 100.0)) : corner;
+}
 
 bool StereoCalibrationDocument::hasProfile(const std::string& name) const noexcept
 {

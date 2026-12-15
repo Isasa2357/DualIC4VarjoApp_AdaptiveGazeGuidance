@@ -919,10 +919,12 @@ struct ImGuiStereoPreview::Impl {
         ImGui::Image(
             leftTexture,
             ImVec2(leftWidth, leftHeight));
+        ImGuiGazeOverlay::DrawPreviewOverlay(VarjoXR::Eye::Left, config.mapping);
         ImGui::SameLine(0.0f, 0.0f);
         ImGui::Image(
             rightTexture,
             ImVec2(rightWidth, rightHeight));
+        ImGuiGazeOverlay::DrawPreviewOverlay(VarjoXR::Eye::Right, config.mapping);
 
         ImGui::End();
     }

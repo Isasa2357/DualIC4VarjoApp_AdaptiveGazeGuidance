@@ -2,6 +2,7 @@
 #include "StereoCalibrationSupport.hpp"
 
 #include "FilterObservation.hpp"
+#include "DebugViewPlaneIntegration.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -104,6 +105,70 @@ void CheckMaxSigmaDistance()
     Check(sample(0.375f).sigmaPx == original.sigmaPx, "Corner mode did not restore the original curve");
 }
 
+void CheckDebugView()
+{
+    struct TestSpace {
+        VarjoXR::XRPlane plane;
+        VarjoXR::XRPlane& createPlane(glm::vec2 size) { plane.setSize(size); return plane; }
+    } space;
+    auto& overlay = DebugView::CreateOverlay(space);
+#ifdef _WIN32
+    const std::string shader = std::string(
+        "cbuffer PlaneConstants : register(b0) { float4x4 world, view, projection; "
+        "float4 tint, params0, params1, frameParams; };\n") + DebugView::kPixelShader;
+    Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
+    const auto hr = D3DCompile(shader.data(), shader.size(), "DebugView.hlsl", nullptr, nullptr,
+        "main", "ps_5_1", D3DCOMPILE_ENABLE_STRICTNESS, 0, &code, &errors);
+    if (errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+    Check(SUCCEEDED(hr), "Debug view shader compilation failed");
+#endif
+    VarjoXR::XRPlane video({1.f, 0.5f});
+    video.setPlacementMode(VarjoXR::PlacementMode::HeadRelative);
+    video.transform().position = {0.1f, -0.2f, -1.7f};
+    video.setTexture(std::make_shared<VarjoXR::XRTexture>(
+        VarjoXR::BackendType::D3D12, 1536, 864, VarjoXR::TextureOwnership::External));
+    for (auto eye : {Eye::Left, Eye::Right}) video.material(eye).processing.outputSize = {901, 501};
+    StereoPostProcessSettings s;
+    s.centerX01 = 0.25f;
+    s.radiusShortAxis01 = s.radiusXShortAxis01 = 0.1f;
+    s.radiusYShortAxis01 = 0.15f;
+    for (auto mode : {Mode::Darken, Mode::Blur, Mode::OutsideBlur, Mode::BlurWave}) {
+        for (auto selected : {Eye::Left, Eye::Right}) {
+            s.mode = mode;
+            s.eyeModes.emplace();
+            (*s.eyeModes)[VarjoXR::EyeIndex(selected)] = mode;
+            for (bool apply : {false, true}) {
+                s.enabled = apply;
+                Check(DebugView::SyncOverlay(video, overlay, s, true), "Debug view not visible");
+                Check(overlay.placementMode() == video.placementMode() && overlay.size() == video.size()
+                    && overlay.transform().position == video.transform().position, "Overlay not aligned");
+                for (auto eye : {Eye::Left, Eye::Right}) {
+                    const auto& m = overlay.material(eye);
+                    Check(m.tint.a > 0.f && !m.planePixelShaderHlsl.empty(), "Missing guide on one eye");
+                    Check(m.params1.x == 901.f && m.params1.y == 501.f, "Wrong output size");
+                    Check(std::abs(m.params0.z - 50.1f) < 1.e-4f && std::abs(m.params0.w - 75.15f) < 1.e-4f,
+                          "Wrong ROI ellipse");
+                    Check(m.params1.z == (mode == Mode::BlurWave ? 100.f : 0.f), "Wrong peak guide");
+                }
+            }
+        }
+    }
+    s.waveMaxSigmaPercent = 30.f;
+    Check(DebugView::SyncOverlay(video, overlay, s, true) &&
+        overlay.material(Eye::Left).params1.z == 150.f, "Distance slider did not move guide");
+    Check(!DebugView::SyncOverlay(video, overlay, s, false) &&
+        overlay.material(Eye::Left).tint.a == 0.f && overlay.material(Eye::Right).tint.a == 0.f,
+        "Stale overlay");
+    DebugView::PreviewMapping mapping;
+    mapping.outputSize = mapping.sourceSize = {1000.f, 500.f};
+    mapping.right.rows[2] = 20.;
+    const auto left = mapping.sourceUv(Eye::Left, {249.5f, 249.5f});
+    const auto right = mapping.sourceUv(Eye::Right, {249.5f, 249.5f});
+    Check(left && right && left->x == .25f && right->x == .27f, "Wrong preview calibration");
+    mapping.right.rows[8] = 0.;
+    Check(!mapping.sourceUv(Eye::Right, {0.f, 0.f}), "Invalid projective mapping");
+}
+
 void Run()
 {
     StereoCalibrationDocument doc;
@@ -192,6 +257,7 @@ int main()
     try {
         Run();
         CheckMaxSigmaDistance();
+        CheckDebugView();
         std::cout << "Filter rendering checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

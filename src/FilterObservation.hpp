@@ -11,7 +11,7 @@ struct FilterObservation {
     StereoPostProcessSettings settings{};
     bool transitionActive = false;
     bool revealActive = false;
-    bool debugDotVisible = false;
+    bool debugViewVisible = false;
 
     // One binocular gaze and synchronized rings, or the selected eye only.
     double sigmaPx = 0;

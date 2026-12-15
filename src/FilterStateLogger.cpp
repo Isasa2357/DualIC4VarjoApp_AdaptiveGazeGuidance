@@ -40,7 +40,7 @@ void WriteRow(std::ostream& out, const FilterStateRow& row)
         << ',' << FilterParameters(s.modeForEye(VarjoXR::Eye::Left)).name
         << ',' << FilterParameters(s.modeForEye(VarjoXR::Eye::Right)).name
         << ',' << (s.enabled && s.hasFilter()) << ',' << row.leftActive << ',' << row.rightActive
-        << ',' << row.planeVisible << ',' << obs.debugDotVisible
+        << ',' << row.planeVisible << ',' << obs.debugViewVisible
         << ',' << obs.transitionActive << ',' << obs.revealActive;
 
     auto number = [&](bool used, double value) {

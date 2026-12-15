@@ -8,6 +8,7 @@
 #include "CalibrationRuntimeBridge.hpp"
 #include "EyeTrackerLoadServiceHook.hpp"
 #include "FilterParameterTraits.hpp"
+#include "DebugViewPreview.hpp"
 #include "GazeOnCameraFrameService.hpp"
 #include "GuiControlBridge.hpp"
 #include "GuiPerformanceStats.hpp"
@@ -435,11 +436,8 @@ PerformancePanelState& Performance()
     return value;
 }
 
-int& ImageSideIndex()
-{
-    static thread_local int value = 0;
-    return value;
-}
+// One settings snapshot for both images, independent of gaze CSV availability.
+thread_local std::optional<StereoPostProcessSettings> debugSettings;
 
 void ApplySpaciousStyleOnce()
 {
@@ -626,9 +624,18 @@ void DrawPostProcessPanel()
         changed = true;
     }
 
-    bool debugDot = GuiControlBridge::PostProcessDebugCenterDotVisible();
-    if (ImGui::Checkbox("Show center debug dot", &debugDot)) {
-        GuiControlBridge::SetPostProcessDebugCenterDotVisible(debugDot);
+    bool debugView = GuiControlBridge::PostProcessDebugViewVisible();
+    if (ImGui::Checkbox("Show debug view", &debugView)) {
+        GuiControlBridge::SetPostProcessDebugViewVisible(debugView);
+    }
+    if (debugView) {
+        ImGui::TextColored(ImVec4(1.f, 0.3f, 0.3f, 1.f), "Center");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.15f, 1.f, 0.35f, 1.f), "ROI");
+        if (params.usesWave) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.f, 0.55f, 0.05f, 1.f), "Max sigma");
+        }
     }
 
     ImGui::Spacing();
@@ -749,25 +756,23 @@ void DrawGuiPanels()
 void BeginFrame()
 {
     ApplySpaciousStyleOnce();
-    ImageSideIndex() = 0;
+    debugSettings.reset();
+    if (GuiControlBridge::PostProcessDebugViewVisible()) {
+        debugSettings = CalibrationRuntimeBridge::GetPostProcessRuntimeConfig().settings;
+    }
     Reader().refresh();
     Performance().update();
 }
 
-void DrawImageWithLatestGaze(ImTextureRef texture, const ImVec2& imageSize)
+void DrawPreviewOverlay(VarjoXR::Eye eye, const DebugView::PreviewMapping& mapping)
 {
-    const ImVec2 imageMin = ImGui::GetCursorScreenPos();
-    ImGui::Image(texture, imageSize);
-
+    const ImVec2 imageMin = ImGui::GetItemRectMin();
+    const ImVec2 imageSize = ImGui::GetItemRectSize();
     const auto& latest = Reader().latest();
-    if (!latest) {
-        ImageSideIndex() = (ImageSideIndex() + 1) % 2;
-        return;
+    if (latest) DrawGazePoint(eye == VarjoXR::Eye::Left ? latest->left : latest->right, imageMin, imageSize);
+    if (debugSettings && debugSettings->hasFilter()) {
+        DebugView::DrawPreview(*ImGui::GetWindowDrawList(), imageMin, imageSize, mapping, eye, *debugSettings);
     }
-
-    const int sideIndex = ImageSideIndex();
-    ImageSideIndex() = (ImageSideIndex() + 1) % 2;
-    DrawGazePoint(sideIndex == 0 ? latest->left : latest->right, imageMin, imageSize);
 }
 
 ImVec2 PreviewContentRegionAvail()
@@ -831,11 +836,6 @@ void GazeOverlayNewFrame()
     ImGui::NewFrame();
 }
 
-void GazeOverlayImage(ImTextureRef texture, const ImVec2& imageSize)
-{
-    DualIC4Varjo::ImGuiGazeOverlay::DrawImageWithLatestGaze(texture, imageSize);
-}
-
 ImVec2 GazeOverlayGetContentRegionAvail()
 {
     return DualIC4Varjo::ImGuiGazeOverlay::PreviewContentRegionAvail();
@@ -849,7 +849,6 @@ void GazeOverlayRender()
 } // namespace ImGui
 
 #define NewFrame GazeOverlayNewFrame
-#define Image GazeOverlayImage
 #define GetContentRegionAvail GazeOverlayGetContentRegionAvail
 #define Render GazeOverlayRender
 #define DestroyWindow DualIC4Varjo::ImGuiGazeOverlay::GazeOverlayDestroyWindow
@@ -861,5 +860,4 @@ void GazeOverlayRender()
 #undef DestroyWindow
 #undef Render
 #undef GetContentRegionAvail
-#undef Image
 #undef NewFrame

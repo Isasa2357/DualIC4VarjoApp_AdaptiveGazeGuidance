@@ -8,6 +8,7 @@
 #include "GazeOnCameraFrameService.hpp"
 #include "FilterStateLogger.hpp"
 #include "BlurWaveGaze.hpp"
+#include "DebugViewPlaneIntegration.hpp"
 #include "CalibrationRuntimeBridge.hpp"
 #include "ImuLoadServiceHook.hpp"
 #include "KeyInputService.hpp"
@@ -368,6 +369,7 @@ int main(int argc, char** argv)
                 space.backend());
         auto& plane = space.createPlane(
             {config.planeWidthMeters, config.planeWidthMeters});
+        auto& debugOverlay = DebugView::CreateOverlay(space);
         plane.setPlacementMode(config.placementMode);
         plane.transform().position = {
             config.planeX,
@@ -523,6 +525,16 @@ int main(int argc, char** argv)
                   << (calibrating ? "checkerboard" : "raw recording") << '\n';
 
         ImGuiStereoPreviewConfig previewConfig;
+        previewConfig.mapping.sourceSize = glm::vec2(inputWidth, inputHeight);
+        previewConfig.mapping.outputSize = previewConfig.mapping.sourceSize;
+        if (savedCalibration) {
+            const auto& doc = *savedCalibration;
+            const auto& profile = doc.profile(doc.defaultProfile);
+            previewConfig.mapping.outputSize = glm::vec2(
+                doc.rectifiedOutputSize.width, doc.rectifiedOutputSize.height);
+            previewConfig.mapping.left = profile.leftInverse;
+            previewConfig.mapping.right = profile.rightInverse;
+        }
         previewConfig.windowWidth = config.pcPreviewWidth;
         previewConfig.windowHeight = config.pcPreviewHeight;
         previewConfig.vsync = config.pcPreviewVsync;
@@ -597,6 +609,9 @@ int main(int argc, char** argv)
                         previousRenderTime = frameSnapshotTime;
                         // The coordinated render() hook changes the material for
                         // the next frame. Snapshot before it, publish after submit.
+                        filterObservation.debugViewVisible = DebugView::SyncOverlay(
+                            plane, debugOverlay, filterObservation.settings,
+                            GuiControlBridge::PostProcessDebugViewVisible());
                         auto filterRow = CaptureFilterState(plane, blurWaveAnimation, gazeUv);
                         space.render();
                         frameBegun = false;

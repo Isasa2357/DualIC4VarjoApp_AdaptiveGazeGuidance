@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IC4ExtV2SharedPipeline.hpp"
+#include "DebugView.hpp"
 
 #include <D3D12Helper/D3D12Core/D3D12Core.hpp>
 
@@ -13,11 +14,16 @@
 
 namespace DualIC4Varjo {
 
+namespace ImGuiGazeOverlay {
+void DrawPreviewOverlay(VarjoXR::Eye eye, const DebugView::PreviewMapping& mapping);
+}
+
 struct ImGuiStereoPreviewConfig {
     int windowWidth = 1600;
     int windowHeight = 800;
     bool vsync = true;
     std::string windowTitle = "Dual IC4 Stereo Preview";
+    DebugView::PreviewMapping mapping;
 };
 
 class ImGuiStereoPreview {

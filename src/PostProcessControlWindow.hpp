@@ -42,7 +42,7 @@ constexpr int kIdDebugDot = 108;
 struct Controls {
     HWND window = nullptr;
     HWND mode = nullptr;
-    HWND debugDot = nullptr;
+    HWND debugView = nullptr;
 
     HWND centerX = nullptr;
     HWND centerY = nullptr;
@@ -186,9 +186,9 @@ inline void LoadRuntimeIntoControls() noexcept
     SetTrackPos(c.blurRadius, static_cast<int>(std::lround(std::clamp(s.blurRadiusPixels, 1.0f, 64.0f) * 10.0f)));
     SetTrackPos(c.blurStrength, static_cast<int>(std::lround(std::clamp(s.blurStrength01, 0.0f, 1.0f) * 1000.0f)));
     SendMessageW(
-        c.debugDot,
+        c.debugView,
         BM_SETCHECK,
-        GuiControlBridge::PostProcessDebugCenterDotVisible() ? BST_CHECKED : BST_UNCHECKED,
+        GuiControlBridge::PostProcessDebugViewVisible() ? BST_CHECKED : BST_UNCHECKED,
         0);
     UpdateLabels();
 }
@@ -224,8 +224,8 @@ inline void ApplyControlsToRuntime() noexcept
     config.settings = settings;
     CalibrationRuntimeBridge::SetPostProcessRuntimeConfig(config);
 
-    GuiControlBridge::SetPostProcessDebugCenterDotVisible(
-        SendMessageW(c.debugDot, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    GuiControlBridge::SetPostProcessDebugViewVisible(
+        SendMessageW(c.debugView, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
     UpdateLabels();
 }
@@ -287,9 +287,9 @@ inline void CreateControls(HWND window)
     c.blurStrength = CreateTrack(window, kIdBlurStrength, trackX, y - 6, trackW, 0, 1000);
     y += stepY;
 
-    c.debugDot = CreateWindowW(
+    c.debugView = CreateWindowW(
         L"BUTTON",
-        L"Show center debug dot",
+        L"Show debug view",
         WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX,
         12,
         y,

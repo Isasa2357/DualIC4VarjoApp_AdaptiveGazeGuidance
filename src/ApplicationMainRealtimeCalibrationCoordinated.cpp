@@ -9,7 +9,7 @@
 #include "RawStereoNvencRecordingIntegration.hpp"
 #include "BlackCirclePlaneIntegration.hpp"
 #include "CalibrationRuntimeBridge.hpp"
-#include "DebugCenterDotPlaneIntegration.hpp"
+#include "DebugViewPlaneIntegration.hpp"
 #include "VstVideoRenderOnceHook.hpp"
 
 // Varjo MR video render is a runtime state switch, not per-frame state. The
@@ -65,13 +65,10 @@
 #define GetAsyncKeyState DualIC4Varjo::KeyboardLockIntegration::GetAsyncKeyState
 
 // Register the video Plane immediately after XRSpace::createPlane() returns and
-// create VarjoXR helper Planes for the black circle and debug postprocess center
-// dot. Helper Planes stay transparent until synchronized to the video Plane.
+// create the black circle just behind the video. Debug guides are drawn last.
 #define createPlane(...) createPlane(__VA_ARGS__); \
     auto& blackCirclePlane = space.createPlane({1.0f, 1.0f}); \
     DualIC4Varjo::BlackCirclePlaneIntegration::Initialize(blackCirclePlane); \
-    auto& postProcessDebugDotPlane = space.createPlane({1.0f, 1.0f}); \
-    DualIC4Varjo::DebugCenterDotPlaneIntegration::Initialize(postProcessDebugDotPlane); \
     DualIC4Varjo::CalibrationRuntimeBridge::RegisterPlane(plane); \
     DualIC4Varjo::FadeOutPostProcessIntegration::RegisterRuntime( \
         session->shared(), core->GetDirectCommandQueue())
@@ -88,7 +85,6 @@
         leftCamera.stats().readFrames, rightCamera.stats().readFrames); \
     DualIC4Varjo::GuiPlaneControlIntegration::ApplyPlaneInputAfterRender(plane); \
     DualIC4Varjo::BlackCirclePlaneIntegration::SyncToVideoPlane(plane, blackCirclePlane); \
-    DualIC4Varjo::DebugCenterDotPlaneIntegration::SyncToPostProcessCenter(plane, postProcessDebugDotPlane); \
     DualIC4Varjo::PersonalizationSettings::CapturePlaneState(plane); \
     DualIC4Varjo::FadeOutPostProcessIntegration::UpdatePlaneMaskFromFrame( \
         plane, d3dBackend.frameInfoSnapshot()); \

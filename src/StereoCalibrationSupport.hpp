@@ -45,6 +45,10 @@ enum class StereoPostProcessMode : std::uint32_t {
 
 inline constexpr float kDefaultWaveMaxSigmaPercent = 20.f;
 
+// Zero selects the farthest corner. Both rendering and the guides use the
+// same pixel-center span and clamp the requested distance to the image.
+double WaveMaxSigmaDistance(float corner, float shortSpan, float percent) noexcept;
+
 struct StereoPostProcessSettings {
     StereoPostProcessMode mode = StereoPostProcessMode::None;
     bool enabled = false;
